@@ -480,13 +480,18 @@ class SSHClient {
       }
     }
 
+    // Build the session BEFORE sending the request: it owns the exit-status
+    // handler, and a fast command's CHANNEL_SUCCESS, exit-status, EOF and
+    // CLOSE can arrive in one read, all dispatched before an await resumes.
+    final session = SSHSession(channelController.channel);
+
     final success = await channelController.sendExec(command);
     if (!success) {
       channelController.close();
       throw SSHChannelRequestError('Failed to execute');
     }
 
-    return SSHSession(channelController.channel);
+    return session;
   }
 
   /// Start a shell on the remote side. Returns a [SSHSession] that can be
@@ -547,12 +552,15 @@ class SSHClient {
       }
     }
 
+    // Before the request, for the same reason as in [execute].
+    final session = SSHSession(channelController.channel);
+
     if (!await channelController.sendShell()) {
       channelController.close();
       throw SSHChannelRequestError('Failed to start shell');
     }
 
-    return SSHSession(channelController.channel);
+    return session;
   }
 
   Future<void> subsystem(String subsystem) async {
