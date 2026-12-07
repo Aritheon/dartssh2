@@ -12,6 +12,9 @@ dependencies:
   meta: ^1.16.0
   pointycastle: ^4.0.0
   pinenacl: ^0.6.0
+  # Exact pin (no caret): ML-KEM-768 for mlkem768x25519-sha256. Every bump must
+  # re-pass test/src/kex/mlkem768_acvp_test.dart (NIST ACVP vectors).
+  pqcrypto: 0.4.5
 
 dev_dependencies:
   build_runner: ^2.4.12
