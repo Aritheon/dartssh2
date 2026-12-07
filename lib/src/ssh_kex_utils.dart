@@ -40,7 +40,7 @@ abstract class SSHKexUtils {
     required Uint8List hostKey,
     required Uint8List clientPublicKey,
     required Uint8List serverPublicKey,
-    required BigInt sharedSecret,
+    required Uint8List sharedSecret,
   }) {
     final writer = SSHMessageWriter();
     writer.writeUtf8(clientVersion);
@@ -59,7 +59,7 @@ abstract class SSHKexUtils {
 
     writer.writeString(clientPublicKey);
     writer.writeString(serverPublicKey);
-    writer.writeMpint(sharedSecret);
+    writer.writeBytes(sharedSecret);
 
     final message = writer.takeBytes();
     digest.update(message, 0, message.length);
@@ -68,10 +68,16 @@ abstract class SSHKexUtils {
     return result;
   }
 
+  /// [sharedSecret] in [computeExchangeHash] and [deriveKey] is K exactly as
+  /// it is hashed: an mpint for classical kex ([encodeMpint]), a string for
+  /// hybrid kex.
+  static Uint8List encodeMpint(BigInt value) =>
+      (SSHMessageWriter()..writeMpint(value)).takeBytes();
+
   /// Derive various keys from the exchange hash.
   static Uint8List deriveKey({
     required Digest digest,
-    required BigInt sharedSecret,
+    required Uint8List sharedSecret,
     required Uint8List exchangeHash,
     required SSHDeriveKeyType keyType,
     required Uint8List sessionId,
@@ -81,7 +87,7 @@ abstract class SSHKexUtils {
 
     while (result.length < keySize) {
       final writer = SSHMessageWriter();
-      writer.writeMpint(sharedSecret);
+      writer.writeBytes(sharedSecret);
       writer.writeBytes(exchangeHash);
       if (result.isEmpty) {
         writer.writeUint8(keyType.magicChar);
