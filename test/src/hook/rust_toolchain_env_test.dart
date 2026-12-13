@@ -15,6 +15,7 @@ void main() {
     String? home,
     Set<String> files = const {},
     Set<String> dirs = const {},
+    Map<String, String> links = const {},
   }) => rustToolchainEnv(
     pathVar: pathVar,
     home: home,
@@ -23,6 +24,7 @@ void main() {
     crateDir: '/repo/native/helix_ssh_crypto',
     fileExists: files.contains,
     dirExists: dirs.contains,
+    resolveLinks: (p) => links[p] ?? p,
   );
 
   test('rustup on PATH: homes are derived from it', () {
@@ -47,6 +49,42 @@ void main() {
     );
     expect(env['RUSTUP_HOME'], '/Users/o/.rustup');
     expect(env['CARGO_HOME'], '/Users/o/.cargo');
+  });
+
+  test('symlinked rustup: homes come from the link target', () {
+    final env = resolve(
+      pathVar: '/usr/local/bin',
+      files: {'/usr/local/bin/rustup'},
+      links: {'/usr/local/bin/rustup': '/x/.cargo/bin/rustup'},
+      dirs: {'/x/.rustup/toolchains/1.100.1-aarch64-apple-darwin'},
+    );
+    expect(env['RUSTUP_HOME'], '/x/.rustup');
+    expect(env['CARGO_HOME'], '/x/.cargo');
+  });
+
+  test('Homebrew rustup: error says the layout is wrong and the fix', () {
+    expect(
+      () => resolve(
+        pathVar: '/opt/homebrew/bin',
+        files: {'/opt/homebrew/bin/rustup'},
+        links: {
+          '/opt/homebrew/bin/rustup':
+              '/opt/homebrew/Cellar/rustup/1.28.2/bin/rustup',
+        },
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains('/opt/homebrew/bin/rustup'),
+            contains('not a rustup-init install'),
+            contains('https://rustup.rs'),
+            isNot(contains('toolchain install')),
+          ),
+        ),
+      ),
+    );
   });
 
   test('pinned toolchain missing: error names the path and the fix', () {
@@ -92,13 +130,14 @@ void main() {
   // Without the deployment target, cc builds C objects for the SDK version
   // while rustc links for iOS 10.0, and the link fails on ___chkstk_darwin.
   group('appleDeploymentEnv', () {
-    test('macOS 13', () {
-      expect(appleDeploymentEnv(targetOS: 'macos', macOSTargetVersion: 13), {
-        'MACOSX_DEPLOYMENT_TARGET': '13.0',
-      });
+    test('macOS 10.15 keeps its minor version', () {
+      expect(
+        appleDeploymentEnv(targetOS: 'macos', macOSTargetVersion: '10.15'),
+        {'MACOSX_DEPLOYMENT_TARGET': '10.15'},
+      );
     });
-    test('iOS 15', () {
-      expect(appleDeploymentEnv(targetOS: 'ios', iOSTargetVersion: 15), {
+    test('iOS 15.0', () {
+      expect(appleDeploymentEnv(targetOS: 'ios', iOSTargetVersion: '15.0'), {
         'IPHONEOS_DEPLOYMENT_TARGET': '15.0',
       });
     });

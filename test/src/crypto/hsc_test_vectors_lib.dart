@@ -311,6 +311,7 @@ String _build() {
     crateDir: crate,
     fileExists: (p) => File(p).existsSync(),
     dirExists: (p) => Directory(p).existsSync(),
+    resolveLinks: (p) => File(p).resolveSymbolicLinksSync(),
   );
   final target = '$root/.dart_tool/hsc_test_vectors';
   final r = Process.runSync(

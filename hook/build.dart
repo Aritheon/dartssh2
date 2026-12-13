@@ -34,6 +34,8 @@ const _crate = 'native/helix_ssh_crypto';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
+    // Before rustup is looked up: a build without code assets needs none.
+    if (!input.config.buildCodeAssets) return;
     final crateDir = input.packageRoot.resolve('$_crate/').toFilePath();
     final env = rustToolchainEnv(
       pathVar: Platform.environment['PATH'] ?? '',
@@ -45,6 +47,7 @@ void main(List<String> args) async {
       crateDir: crateDir,
       fileExists: (p) => File(p).existsSync(),
       dirExists: (p) => Directory(p).existsSync(),
+      resolveLinks: (p) => File(p).resolveSymbolicLinksSync(),
     );
     final code = input.config.code;
     final os = code.targetOS;
@@ -52,10 +55,10 @@ void main(List<String> args) async {
       appleDeploymentEnv(
         targetOS: os.name,
         macOSTargetVersion: os == OS.macOS
-            ? code.macOS.deploymentVersion.major
+            ? _majorMinor(code.macOS.deploymentVersion)
             : null,
         iOSTargetVersion: os == OS.iOS
-            ? code.iOS.deploymentVersion.major
+            ? _majorMinor(code.iOS.deploymentVersion)
             : null,
       ),
     );
@@ -87,6 +90,8 @@ void main(List<String> args) async {
     ).run(input: input, output: output, assetRouting: const [ToAppBundle()]);
   });
 }
+
+String _majorMinor(AppleVersion v) => '${v.major}.${v.minor}';
 
 /// Adds [env] to every process the runner starts (rustup show, rustup run).
 class _EnvProcessRunner implements ProcessRunner {

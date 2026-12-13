@@ -17,6 +17,7 @@ Map<String, String> rustToolchainEnv({
   required String crateDir,
   required bool Function(String path) fileExists,
   required bool Function(String path) dirExists,
+  required String Function(String path) resolveLinks,
 }) {
   final windows = hostTriple.contains('windows');
   final exe = windows ? 'rustup.exe' : 'rustup';
@@ -27,11 +28,20 @@ Map<String, String> rustToolchainEnv({
     // rustup-init --no-modify-path leaves ~/.cargo/bin off the owner's PATH.
     if (home != null) '$home$sep.cargo${sep}bin$sep$exe',
   ];
-  final rustup = candidates.where(fileExists).firstOrNull;
-  if (rustup == null) {
+  final found = candidates.where(fileExists).firstOrNull;
+  if (found == null) {
     throw StateError(
       'helix_ssh_crypto: rustup not found on PATH or in \$HOME/.cargo/bin. '
       'Install it from https://rustup.rs (rustup-init --no-modify-path).',
+    );
+  }
+  final rustup = resolveLinks(found);
+  if (!rustup.endsWith('$sep.cargo${sep}bin$sep$exe')) {
+    throw StateError(
+      'helix_ssh_crypto: rustup at $found (resolves to $rustup) is not a '
+      'rustup-init install (<root>/.cargo/bin/rustup, e.g. it is Homebrew\'s), '
+      'so the hook cannot locate its toolchains. Install rustup with '
+      'rustup-init from https://rustup.rs and put ~/.cargo/bin first on PATH.',
     );
   }
   final cargoHome = _parent(_parent(rustup, sep), sep); // <root>/.cargo
@@ -79,11 +89,11 @@ String hostTripleFor(String abi) => switch (abi) {
 /// environment and native_toolchain_rust 1.1.2 does not set it, so without it
 /// cc builds C objects for the SDK version while rustc links for iOS 10.0 and
 /// the link fails on `___chkstk_darwin`. [targetOS] is a code_assets `OS.name`.
-/// ponytail: major version only (code_assets' targetVersion), `<major>.0`.
+/// Versions are `major.minor` (code_assets' deploymentVersion).
 Map<String, String> appleDeploymentEnv({
   required String targetOS,
-  int? macOSTargetVersion,
-  int? iOSTargetVersion,
+  String? macOSTargetVersion,
+  String? iOSTargetVersion,
 }) {
   final (key, version) = switch (targetOS) {
     'macos' => ('MACOSX_DEPLOYMENT_TARGET', macOSTargetVersion),
@@ -94,5 +104,5 @@ Map<String, String> appleDeploymentEnv({
   if (version == null) {
     throw StateError('helix_ssh_crypto: no $targetOS deployment target');
   }
-  return {key: '$version.0'};
+  return {key: version};
 }
