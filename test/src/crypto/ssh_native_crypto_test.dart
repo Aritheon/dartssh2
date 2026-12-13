@@ -6,9 +6,12 @@ import 'package:dartssh2/src/crypto/hsc_ffi.dart';
 import 'package:dartssh2/src/crypto/ssh_crypto.dart';
 import 'package:test/test.dart';
 
-// The real "asset not bundled" failure: same symbol, an asset id nobody builds.
+// The "asset not bundled" failure: an asset id nobody builds. The symbol is
+// one no library exports: all test files share one VM process, and once any
+// of them has loaded the real library the VM's fallback (dlsym(RTLD_DEFAULT))
+// would resolve 'hsc_abi_version' even for an unknown asset id.
 @Native<Uint32 Function()>(
-  symbol: 'hsc_abi_version',
+  symbol: 'hsc_abi_version_not_bundled',
   assetId: 'package:dartssh2/no_such_asset.dart',
   isLeaf: true,
 )
@@ -23,10 +26,8 @@ void main() {
     ),
   );
 
-  // Must run first: once the real library is loaded, the VM's fallback
-  // (dlsym(RTLD_DEFAULT)) resolves the symbol even for an unknown asset id.
-  // In a fresh process this throws ArgumentError("Couldn't resolve native
-  // function ... No asset with id ...").
+  // Throws ArgumentError("Couldn't resolve native function ... No asset
+  // with id ...") whatever ran before it.
   test('a missing native asset is unavailable', () {
     expect(
       () => SshNativeCrypto.ensureReadyWith(

@@ -42,6 +42,37 @@ abstract class SSHKexUtils {
     required Uint8List serverPublicKey,
     required Uint8List sharedSecret,
   }) {
+    final prefix = exchangeHashPrefix(
+      groupExchange: groupExchange,
+      clientVersion: clientVersion,
+      serverVersion: serverVersion,
+      clientKexInit: clientKexInit,
+      serverKexInit: serverKexInit,
+      hostKey: hostKey,
+      clientPublicKey: clientPublicKey,
+      serverPublicKey: serverPublicKey,
+    );
+    digest
+      ..update(prefix, 0, prefix.length)
+      ..update(sharedSecret, 0, sharedSecret.length);
+    final result = Uint8List(digest.digestSize);
+    digest.doFinal(result, 0);
+    return result;
+  }
+
+  /// The exchange-hash input before K (what `hsc_kex_finish` takes as
+  /// `h_prefix`): V_C, V_S, I_C, I_S, K_S, the GEX group if any, then the
+  /// client and server kex values as strings.
+  static Uint8List exchangeHashPrefix({
+    SSHKexDH? groupExchange,
+    required String clientVersion,
+    required String serverVersion,
+    required Uint8List clientKexInit,
+    required Uint8List serverKexInit,
+    required Uint8List hostKey,
+    required Uint8List clientPublicKey,
+    required Uint8List serverPublicKey,
+  }) {
     final writer = SSHMessageWriter();
     writer.writeUtf8(clientVersion);
     writer.writeUtf8(serverVersion);
@@ -59,13 +90,7 @@ abstract class SSHKexUtils {
 
     writer.writeString(clientPublicKey);
     writer.writeString(serverPublicKey);
-    writer.writeBytes(sharedSecret);
-
-    final message = writer.takeBytes();
-    digest.update(message, 0, message.length);
-    final result = Uint8List(digest.digestSize);
-    digest.doFinal(result, 0);
-    return result;
+    return writer.takeBytes();
   }
 
   /// [sharedSecret] in [computeExchangeHash] and [deriveKey] is K exactly as

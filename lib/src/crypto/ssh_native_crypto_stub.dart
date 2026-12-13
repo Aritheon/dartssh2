@@ -1,9 +1,18 @@
+import 'dart:typed_data';
+
+import 'package:dartssh2/src/algorithm/ssh_cipher_type.dart';
+import 'package:dartssh2/src/algorithm/ssh_hostkey_type.dart';
+import 'package:dartssh2/src/algorithm/ssh_kex_type.dart';
+import 'package:dartssh2/src/algorithm/ssh_mac_type.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:meta/meta.dart';
 
 /// Platforms without `dart:ffi` (web) have no native SSH crypto, so every
 /// connection fails closed.
 class SshNativeCrypto {
+  @visibleForTesting
+  static int debugLiveHandles = 0;
+
   static void ensureReady() => throw _unavailable();
 
   @visibleForTesting
@@ -11,7 +20,43 @@ class SshNativeCrypto {
     required int Function() abiVersion,
     required int Function() init,
   }) => throw _unavailable();
-
-  static SSHCryptoUnavailableError _unavailable() =>
-      SSHCryptoUnavailableError('Native SSH crypto is not available here');
 }
+
+SSHCryptoUnavailableError _unavailable() =>
+    SSHCryptoUnavailableError('Native SSH crypto is not available here');
+
+class NativeKex {
+  factory NativeKex(SSHKexType type) => throw _unavailable();
+
+  Uint8List get clientPublic => throw _unavailable();
+
+  Uint8List finish(Uint8List serverPub, Uint8List hPrefix) =>
+      throw _unavailable();
+
+  (NativeDir, NativeDir) derive(
+    Uint8List sessionId,
+    SSHCipherType c2s,
+    SSHMacType c2sMac,
+    SSHCipherType s2c,
+    SSHMacType s2cMac,
+  ) => throw _unavailable();
+
+  void free() {}
+}
+
+class NativeDir {
+  NativeDir._();
+
+  int get macLength => throw _unavailable();
+
+  bool get isEtm => throw _unavailable();
+
+  void free() {}
+}
+
+bool nativeVerify(
+  SSHHostkeyType type,
+  Uint8List pub,
+  Uint8List sig,
+  Uint8List msg,
+) => throw _unavailable();

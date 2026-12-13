@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dartssh2/src/ssh_errors.dart';
 
 export 'ssh_native_crypto_stub.dart'
@@ -32,3 +34,24 @@ void checkHsc(int code) {
       throw StateError('Unknown native crypto result');
   }
 }
+
+/// ECDSA `r`, `s` (from the SSH signature blob's mpints) as the fixed
+/// `r || s` that `hsc_verify` takes: each unsigned, left-padded to
+/// [fieldBytes] (32 / 48 / 66). Throws [ArgumentError] for a negative value
+/// or one longer than the field.
+Uint8List ecdsaFixedRS(BigInt r, BigInt s, int fieldBytes) {
+  final out = Uint8List(2 * fieldBytes);
+  for (final (i, v) in [(0, r), (1, s)]) {
+    if (v.isNegative || v.bitLength > 8 * fieldBytes) {
+      throw ArgumentError('ECDSA scalar out of range');
+    }
+    var x = v;
+    for (var j = (i + 1) * fieldBytes - 1; x > BigInt.zero; j--) {
+      out[j] = (x & _byte).toInt();
+      x >>= 8;
+    }
+  }
+  return out;
+}
+
+final _byte = BigInt.from(0xff);
