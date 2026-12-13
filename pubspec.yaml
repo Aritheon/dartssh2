@@ -26,6 +26,8 @@ dependencies:
 dev_dependencies:
   build_runner: ^2.4.12
   dart_code_metrics_presets: ^2.20.0
+  # dart:ffi buffers for the test-vectors cdylib (test/src/crypto/hsc_test_vectors_lib.dart).
+  ffi: ^2.1.0
   lints: ">=4.0.0 <6.0.0"
   test: ^1.25.15
 
