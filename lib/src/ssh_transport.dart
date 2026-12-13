@@ -305,11 +305,9 @@ class SSHTransport {
       payloadToEncrypt[0] = adjustedPaddingLength; // Set padding length
       payloadToEncrypt.setRange(1, 1 + data.length, data); // Copy data
 
-      // Add random padding
-      for (var i = 0; i < adjustedPaddingLength; i++) {
-        payloadToEncrypt[1 + data.length + i] =
-            (DateTime.now().microsecondsSinceEpoch + i) & 0xFF;
-      }
+      // Add random padding (RFC 4253 §6)
+      payloadToEncrypt.setRange(
+          1 + data.length, packetLength, randomBytes(adjustedPaddingLength));
 
       // Verify that the payload length is a multiple of the block size
       if (payloadToEncrypt.length % blockSize != 0) {
@@ -379,10 +377,8 @@ class SSHTransport {
       ..[0] = paddingLength
       ..setRange(1, 1 + data.length, data);
 
-    for (var i = 0; i < paddingLength; i++) {
-      plaintext[1 + data.length + i] =
-          (DateTime.now().microsecondsSinceEpoch + i) & 0xff;
-    }
+    plaintext.setRange(
+        1 + data.length, packetLength, randomBytes(paddingLength));
 
     final encrypted = _processAead(
       key: _localCipherKey!,
