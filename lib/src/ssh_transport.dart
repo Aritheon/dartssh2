@@ -425,7 +425,7 @@ class SSHTransport {
   /// XORs or appends the sequence number to the IV as specified by the cipher.
   Uint8List _nonceForSequence(Uint8List iv, int sequence) {
     if (iv.length != 12) {
-      throw ArgumentError.value(iv, 'iv', 'AEAD IV must be 12 bytes long');
+      throw ArgumentError('AEAD IV must be 12 bytes long'); // no IV bytes
     }
 
     final nonce = Uint8List.fromList(iv);

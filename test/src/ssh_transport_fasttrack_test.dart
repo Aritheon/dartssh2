@@ -285,6 +285,20 @@ void main() {
     });
   });
 
+  test('M3 a wrong-size AEAD IV error carries no IV bytes', () {
+    final transport = SSHTransport(_CaptureSSHSocket());
+    expect(
+      () => reflect(transport).invoke(
+          MirrorSystem.getSymbol('_nonceForSequence', _transportLibrary),
+          [_bytes(8, 5), 0]),
+      throwsA(isA<ArgumentError>()
+          .having((e) => e.invalidValue, 'invalidValue', isNull)
+          .having(
+              (e) => e.message, 'message', 'AEAD IV must be 12 bytes long')),
+    );
+    transport.close();
+  });
+
   test('FT7b a wrong-size MAC is a packet error with no MAC bytes', () {
     final transport = SSHTransport(_CaptureSSHSocket());
     _set(transport, '_remoteMac', SSHMacType.hmacSha256Etm.createMac(_macKey));
