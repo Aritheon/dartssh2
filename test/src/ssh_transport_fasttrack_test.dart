@@ -324,6 +324,37 @@ void main() {
     });
   });
 
+  group('FT16 a throwing onVerifyHostKey ends in an error on done', () {
+    final verifiers = <String, FutureOr<bool> Function(String, Uint8List)>{
+      'sync throw': (_, __) => throw Exception('verifier broke'),
+      'async error': (_, __) => Future<bool>.error(Exception('verifier broke')),
+    };
+    for (final entry in verifiers.entries) {
+      test(entry.key, () async {
+        final uncaught = <Object>[];
+        final result = await _deliver(
+          [
+            ...'SSH-2.0-OpenSSH_9.9\r\n'.codeUnits,
+            ..._kexReply([0, 0, 0, 1, 0x41], SSHKexX25519().publicKey),
+          ],
+          uncaught,
+          create: (socket) => SSHTransport(socket,
+              disableHostkeyVerification: true, onVerifyHostKey: entry.value),
+          setUp: (t) {
+            _set(t, '_remoteKexInit', Uint8List(0));
+            _set(t, '_kexType', SSHKexType.x25519);
+            _set(t, '_kex', SSHKexX25519());
+            _set(t, '_hostkeyType', SSHHostkeyType.ed25519);
+          },
+        );
+        expect(uncaught, isEmpty, reason: 'escaped: $uncaught; done: $result');
+        expect(result, isA<SSHError>());
+        expect(result.toString(), isNot(contains('verifier broke')));
+        expect(_lastSocket.destroyed, isTrue);
+      });
+    }
+  });
+
   test('M3 a wrong-size AEAD IV error carries no IV bytes', () {
     final transport = SSHTransport(_CaptureSSHSocket());
     expect(

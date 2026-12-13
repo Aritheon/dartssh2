@@ -1300,13 +1300,31 @@ class SSHTransport {
           closeWithError(SSHHostkeyError('Hostkey verification failed'));
         } else {
           _hostkeyVerified = true;
-          _sendNewKeys();
-          _applyLocalKeys();
+          try {
+            _sendNewKeys();
+            _applyLocalKeys();
+          } catch (e, stackTrace) {
+            // Outside _onSocketData's guard (async continuation): close here.
+            closeWithError(
+                e is SSHError
+                    ? e
+                    : SSHHandshakeError(
+                        'Key exchange failed (${e.runtimeType})'),
+                stackTrace);
+            return;
+          }
           onReady?.call();
         }
       },
-      onError: (error) {
-        closeWithError(error);
+      onError: (Object error, StackTrace stackTrace) {
+        // A non-SSHError from the app's verifier made closeWithError's own
+        // parameter check throw here, leaving done pending. Fixed text: the
+        // verifier's message may hold anything.
+        closeWithError(
+            error is SSHError
+                ? error
+                : SSHHostkeyError('Hostkey verification failed'),
+            stackTrace);
       },
     );
   }
