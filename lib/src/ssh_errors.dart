@@ -132,3 +132,37 @@ class SSHSocketError implements SSHError {
     return 'SSHSocketError($error)';
   }
 }
+
+/// The native SSH crypto library could not be loaded or failed its self-test.
+/// No connection is attempted: there is no fallback to Dart crypto.
+class SSHCryptoUnavailableError with SSHMessageError implements SSHError {
+  @override
+  final String message;
+
+  SSHCryptoUnavailableError(this.message);
+}
+
+/// The native library refused a user private key. [tooWeak] is set for an RSA
+/// key below 2048 bits.
+class SSHKeyRejectedError with SSHMessageError implements SSHError {
+  final bool tooWeak;
+
+  SSHKeyRejectedError({required this.tooWeak});
+
+  @override
+  String get message => tooWeak
+      ? 'Private key too weak (RSA keys need at least 2048 bits)'
+      : 'Private key rejected';
+}
+
+/// None of the caller's algorithms in one category ([category], e.g.
+/// `'cipher'`) is implemented by the native library. Thrown at construction,
+/// before any connection attempt.
+class SSHAlgorithmUnsupportedError with SSHMessageError implements SSHError {
+  final String category;
+
+  SSHAlgorithmUnsupportedError(this.category);
+
+  @override
+  String get message => 'No supported $category algorithm offered';
+}
