@@ -280,9 +280,7 @@ pub extern "C" fn hsc_dir_seal(
     out_len: *mut usize,
 ) -> i32 {
     code(boundary(|| {
-        if out_len.is_null() {
-            return Err(Error::Arg);
-        }
+        out_ok(out_len)?;
         disjoint(payload, len, out, cap)?;
         // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
         let (h, p, o) = unsafe { (handle(d)?, input(payload, len)?, output(out, cap)?) };
@@ -300,9 +298,7 @@ pub extern "C" fn hsc_dir_open_len(
     packet_len: *mut u32,
 ) -> i32 {
     code(boundary(|| {
-        if packet_len.is_null() {
-            return Err(Error::Arg);
-        }
+        out_ok(packet_len)?;
         // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
         let (h, head) = unsafe { (handle(d)?, input(head, len)?) };
         let n = h.call(|dir| dir.open_len(head))?;
@@ -322,9 +318,7 @@ pub extern "C" fn hsc_dir_open(
     payload_len: *mut usize,
 ) -> i32 {
     code(boundary(|| {
-        if payload_len.is_null() {
-            return Err(Error::Arg);
-        }
+        out_ok(payload_len)?;
         disjoint(wire, len, payload, cap)?;
         // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
         let (h, w, o) = unsafe { (handle(d)?, input(wire, len)?, output(payload, cap)?) };
