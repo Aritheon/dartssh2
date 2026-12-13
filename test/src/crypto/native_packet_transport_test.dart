@@ -101,8 +101,8 @@ Uint8List _payload(Random rng, int n) {
   return p;
 }
 
-// ponytail: 0 is left out: SSHTransport cannot dispatch an empty payload in
-// either mode (readMessageId reads byte 0), so the minimum is 1.
+// ponytail: 0 is left out: SSHTransport rejects an empty payload in either
+// mode (no message id; see the empty-payload test), so the minimum is 1.
 const _edges = [1, 15, 16, 17, 32767, 32768];
 
 List<int> _sizes(Random rng, int count) => [
@@ -274,6 +274,28 @@ void main() {
       link.server.close();
       expect(SshNativeCrypto.debugLiveHandles, liveAtStart);
     });
+  }
+
+  // A MAC-valid packet with no payload opens natively as length 0; the
+  // transport must reject it before reading the message id.
+  for (final mac in [SSHMacType.hmacSha256, SSHMacType.hmacSha256Etm]) {
+    test(
+      'empty payload -> SSHPacketError, nothing dispatched (${mac.name})',
+      () async {
+        final link = _Link(SSHCipherType.aes128ctr, mac);
+        await link.ready;
+        final before = link.toClient.length;
+        link.server.sendPacket(Uint8List(0));
+        link.server.sendPacket(_payload(Random(11), 10));
+        await expectLater(
+          link.client.done,
+          throwsA(_packetError('Empty packet payload')),
+        );
+        expect(link.toClient.length, before);
+        link.server.close();
+        expect(SshNativeCrypto.debugLiveHandles, liveAtStart);
+      },
+    );
   }
 
   // CONTRACT.md "Packet lengths": <= 35000, aligned to 16 (EtM: packet_len,

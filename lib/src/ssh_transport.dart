@@ -692,6 +692,10 @@ class SSHTransport {
       //   throw SSHPacketError('Packet too long: ${payload.length}');
       // }
 
+      // Every receive path (native, cleartext, CTR, AEAD) lands here; a
+      // MAC-valid packet may still carry no message id.
+      if (payload.isEmpty) throw SSHPacketError('Empty packet payload');
+
       _handleMessage(payload);
 
       _remotePacketSN.increase();
