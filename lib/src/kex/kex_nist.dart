@@ -56,6 +56,9 @@ class SSHKexNist implements SSHKexECDH {
   /// and no message carries the bytes.
   ECPoint _validatedPeerPoint(Uint8List encoded) {
     final invalid = SSHHandshakeError('ecdh: invalid peer public key');
+    // RFC 5656 §4 / OpenSSH: uncompressed only. pointycastle would also take
+    // the SEC1 hybrid forms 0x06/0x07 (without their parity check) and 0x02/3.
+    if (encoded.isEmpty || encoded[0] != 0x04) throw invalid;
     final ECPoint? point;
     try {
       point = curve.curve.decodePoint(encoded);

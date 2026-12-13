@@ -113,6 +113,10 @@ void main() {
         'x = q': Uint8List.fromList(valid)
           ..setRange(1, 1 + length, bigEndian(q, length)),
         'bad prefix': Uint8List.fromList(valid)..[0] = 0x05,
+        // M2: SEC1 hybrid prefixes; pointycastle decodes them like 0x04
+        // without the parity check. OpenSSH sends and accepts only 0x04.
+        'hybrid prefix 0x06': Uint8List.fromList(valid)..[0] = 0x06,
+        'hybrid prefix 0x07': Uint8List.fromList(valid)..[0] = 0x07,
         'truncated': valid.sublist(0, valid.length - 1),
         'empty': Uint8List(0),
         'compressed, x not on the curve':
