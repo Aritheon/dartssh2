@@ -4,12 +4,19 @@ description: SSH and SFTP client written in pure Dart, aiming to be feature-rich
 homepage: https://github.com/TerminalStudio/dartssh2
 
 environment:
-  sdk: ">=2.17.0 <4.0.0"
+  # Stable build hooks (Dart 3.10) and Uint8List.address (3.5).
+  sdk: ">=3.10.0 <4.0.0"
 
 dependencies:
   asn1lib: ^1.5.8
+  code_assets: ^2.2.0
   convert: ^3.1.2
+  hooks: ^2.1.0
+  logging: ^1.3.0
   meta: ^1.16.0
+  # Exact pin (R4, single maintainer): hook/build.dart uses its internal
+  # RustBuildRunner, so a bump must re-prove the hook (orchestrator D1).
+  native_toolchain_rust: 1.1.2
   pointycastle: ^4.0.0
   pinenacl: ^0.6.0
   # Exact pin (no caret): ML-KEM-768 for mlkem768x25519-sha256. Every bump must

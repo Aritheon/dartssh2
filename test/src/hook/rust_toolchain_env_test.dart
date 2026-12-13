@@ -1,0 +1,120 @@
+// D1: the build hook finds the pinned Rust toolchain without the variables the
+// hook runner strips (RUSTUP_HOME, CARGO_HOME), and never lets rustup install.
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../../hook/rust_toolchain_env.dart';
+
+void main() {
+  const channel = '1.100.1';
+  const host = 'aarch64-apple-darwin';
+
+  Map<String, String> resolve({
+    required String pathVar,
+    String? home,
+    Set<String> files = const {},
+    Set<String> dirs = const {},
+  }) => rustToolchainEnv(
+    pathVar: pathVar,
+    home: home,
+    channel: channel,
+    hostTriple: host,
+    crateDir: '/repo/native/helix_ssh_crypto',
+    fileExists: files.contains,
+    dirExists: dirs.contains,
+  );
+
+  test('rustup on PATH: homes are derived from it', () {
+    final env = resolve(
+      pathVar: '/usr/bin:/x/.cargo/bin:/bin',
+      files: {'/x/.cargo/bin/rustup'},
+      dirs: {'/x/.rustup/toolchains/1.100.1-aarch64-apple-darwin'},
+    );
+    expect(env, {
+      'RUSTUP_HOME': '/x/.rustup',
+      'CARGO_HOME': '/x/.cargo',
+      'RUSTUP_AUTO_INSTALL': '0',
+    });
+  });
+
+  test('no rustup on PATH: falls back to \$HOME/.cargo/bin/rustup', () {
+    final env = resolve(
+      pathVar: '/usr/bin:/bin',
+      home: '/Users/o',
+      files: {'/Users/o/.cargo/bin/rustup'},
+      dirs: {'/Users/o/.rustup/toolchains/1.100.1-aarch64-apple-darwin'},
+    );
+    expect(env['RUSTUP_HOME'], '/Users/o/.rustup');
+    expect(env['CARGO_HOME'], '/Users/o/.cargo');
+  });
+
+  test('pinned toolchain missing: error names the path and the fix', () {
+    expect(
+      () => resolve(pathVar: '/x/.cargo/bin', files: {'/x/.cargo/bin/rustup'}),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains('/x/.rustup/toolchains/1.100.1-aarch64-apple-darwin'),
+            contains('will not install'),
+            contains(
+              'cd /repo/native/helix_ssh_crypto && rustup toolchain install',
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  test('no rustup anywhere: error says how to install it', () {
+    expect(
+      () => resolve(pathVar: '/usr/bin', home: '/h'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('rustup'),
+        ),
+      ),
+    );
+  });
+
+  test('channel and host come from the crate and the running machine', () {
+    final toml = File('native/helix_ssh_crypto/rust-toolchain.toml');
+    expect(pinnedChannel(toml.readAsStringSync()), '1.100.1');
+    expect(hostTripleFor('macos_arm64'), 'aarch64-apple-darwin');
+    expect(hostTripleFor('windows_x64'), 'x86_64-pc-windows-msvc');
+    expect(hostTripleFor('linux_x64'), 'x86_64-unknown-linux-gnu');
+  });
+
+  // The injected RUSTUP_AUTO_INSTALL=0 is what stops a download: with an empty
+  // rustup home, real rustup refuses instead of fetching the pinned toolchain.
+  test('rustup with the injected env refuses to install', () async {
+    final rustup = '${Platform.environment['HOME']}/.cargo/bin/rustup';
+    final real = File('/Users/shailsharaff/.cargo/bin/rustup');
+    final exe = File(rustup).existsSync() ? rustup : real.path;
+    if (!File(exe).existsSync()) {
+      markTestSkipped('rustup not installed');
+      return;
+    }
+    final empty = Directory.systemTemp.createTempSync('rustup-empty');
+    addTearDown(() => empty.deleteSync(recursive: true));
+    final r = await Process.run(
+      exe,
+      ['show', 'active-toolchain'],
+      workingDirectory: 'native/helix_ssh_crypto',
+      environment: {
+        'RUSTUP_HOME': empty.path,
+        'CARGO_HOME': File(exe).parent.parent.path,
+        'RUSTUP_AUTO_INSTALL': '0',
+        // Belt and braces: any download attempt fails at once.
+        'RUSTUP_DIST_SERVER': 'http://127.0.0.1:9',
+      },
+    );
+    expect(r.exitCode, isNot(0));
+    expect('${r.stderr}', contains('not installed'));
+    expect(Directory('${empty.path}/toolchains').existsSync(), isFalse);
+  });
+}

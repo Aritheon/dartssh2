@@ -1,0 +1,76 @@
+// Finds the pinned Rust toolchain for the build hook (Helix spec §5.7, R3).
+//
+// The hook runner passes only an allowlist of variables (HOME, PATH, ...), so
+// RUSTUP_HOME and CARGO_HOME never reach the hook. Under a scratch HOME, rustup
+// would then auto-install the toolchain named in rust-toolchain.toml into
+// $HOME/.rustup. This derives both homes from the rustup executable itself (the
+// standard rustup-init layout: <root>/.cargo/bin/rustup next to <root>/.rustup)
+// and always adds RUSTUP_AUTO_INSTALL=0, so rustup refuses instead of fetching.
+
+/// The variables to add to every rustup invocation. Throws [StateError] when
+/// rustup or the pinned toolchain is missing; it never installs anything.
+Map<String, String> rustToolchainEnv({
+  required String pathVar,
+  required String? home,
+  required String channel,
+  required String hostTriple,
+  required String crateDir,
+  required bool Function(String path) fileExists,
+  required bool Function(String path) dirExists,
+}) {
+  final windows = hostTriple.contains('windows');
+  final exe = windows ? 'rustup.exe' : 'rustup';
+  final sep = windows ? r'\' : '/';
+  final candidates = [
+    for (final dir in pathVar.split(windows ? ';' : ':'))
+      if (dir.isNotEmpty) '$dir$sep$exe',
+    // rustup-init --no-modify-path leaves ~/.cargo/bin off the owner's PATH.
+    if (home != null) '$home$sep.cargo${sep}bin$sep$exe',
+  ];
+  final rustup = candidates.where(fileExists).firstOrNull;
+  if (rustup == null) {
+    throw StateError(
+      'helix_ssh_crypto: rustup not found on PATH or in \$HOME/.cargo/bin. '
+      'Install it from https://rustup.rs (rustup-init --no-modify-path).',
+    );
+  }
+  final cargoHome = _parent(_parent(rustup, sep), sep); // <root>/.cargo
+  final rustupHome = '${_parent(cargoHome, sep)}$sep.rustup';
+  final toolchain = '$rustupHome${sep}toolchains$sep$channel-$hostTriple';
+  if (!dirExists(toolchain)) {
+    throw StateError(
+      'helix_ssh_crypto: the pinned Rust toolchain $channel is missing '
+      '($toolchain). The build will not install it. Install it with: '
+      'cd $crateDir && rustup toolchain install',
+    );
+  }
+  return {
+    'RUSTUP_HOME': rustupHome,
+    'CARGO_HOME': cargoHome,
+    'RUSTUP_AUTO_INSTALL': '0',
+  };
+}
+
+String _parent(String path, String sep) =>
+    path.substring(0, path.lastIndexOf(sep));
+
+/// The `channel` of a rust-toolchain.toml.
+String pinnedChannel(String toml) {
+  final m = RegExp(
+    r'^\s*channel\s*=\s*"([^"]+)"',
+    multiLine: true,
+  ).firstMatch(toml);
+  if (m == null) throw StateError('rust-toolchain.toml has no channel');
+  return m.group(1)!;
+}
+
+/// rustup's host triple for a `dart:ffi` `Abi.current().toString()`.
+String hostTripleFor(String abi) => switch (abi) {
+  'macos_arm64' => 'aarch64-apple-darwin',
+  'macos_x64' => 'x86_64-apple-darwin',
+  'windows_x64' => 'x86_64-pc-windows-msvc',
+  'windows_arm64' => 'aarch64-pc-windows-msvc',
+  'linux_x64' => 'x86_64-unknown-linux-gnu',
+  'linux_arm64' => 'aarch64-unknown-linux-gnu',
+  _ => throw StateError('helix_ssh_crypto: no rustup host for $abi'),
+};
