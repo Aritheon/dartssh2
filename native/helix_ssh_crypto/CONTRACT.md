@@ -109,5 +109,36 @@ build hook never enables it. Release gate: `nm` on every shipped library must sh
 
 ## 8. Zeroization sources
 
-Filled in by Task 8 of the plan: for each aws-lc-rs key type this crate uses, the file:line at the pinned version where
-its memory is cleared on drop.
+Where each secret is wiped, at the pinned versions (aws-lc-rs 1.20.0, aws-lc-sys 0.48.0; paths are in the vendored
+crates under `~/.cargo/registry/src/*/`).
+
+**This crate's own buffers** (Rust heap), checked at run time by `tests/zeroize.rs`. A spy global allocator scans every
+freed block for the session's secrets (private scalar, shared secret, derived keys C/D/E/F, a plaintext payload) during a
+full kex → derive → seal/open → drop. It holds a permanent positive control, and a planted unwiped copy in `kex.rs`
+made it fail.
+
+| Secret | Holder | Wiped by |
+|---|---|---|
+| Shared secret, K (mpint/string encoded) | `Zeroizing<Vec<u8>>` (`kex.rs` `agree`, `State::Finished.k_enc`, `kdf::mpint/string`) | `zeroize` on drop; `derive` consumes K |
+| Hybrid `SHA256(K_pq ‖ K_x25519)` | `Vec` in `kex.rs` `finish` | explicit `zeroize()` right after encoding |
+| Derived keys and IVs A–F | `Zeroizing<Vec<u8>>` from `kdf::derive_key` (capacity reserved up front, so no reallocation leaves a copy) | `zeroize` on drop, after AWS-LC has copied them into its key objects |
+| DH shared secret | `Zeroizing<Vec<u8>>` (`dh.rs` `compute`) | `zeroize` on drop |
+| Packet plaintext in transit | `Dir.scratch: Zeroizing<Vec<u8>>`, plain-mode first block `Zeroizing<[u8; 16]>` | wiped after each `open`, and on drop |
+| CTR counter | `Dir.counter` | `zeroize()` in `impl Drop for Dir` |
+
+**AWS-LC and aws-lc-rs objects** (key schedules and private keys live in C memory):
+
+| Type | Wiped at |
+|---|---|
+| AES key (`cipher::UnboundCipherKey` → `SymmetricCipherKey`, `AesKey`) | aws-lc-rs `cipher/key.rs:55` (`impl Drop for SymmetricCipherKey`, zeroizes key bytes at `:71`) and `cipher/key.rs:118` (`impl Drop for AesKey`) |
+| `hmac::Key` / HMAC contexts | aws-lc-rs `hmac.rs:249` (`impl Drop for LcHmacCtx`) and `hmac.rs:258` (`impl Drop for CleanseOnDrop`) |
+| `kem::SharedSecret` (ML-KEM K_pq) | aws-lc-rs `kem.rs:538` (`impl Drop for SharedSecret`, `zeroize` at `:540`) |
+| Every AWS-LC heap allocation: EC private scalars, Ed25519 and X25519 keys, ML-KEM decapsulation keys, RSA BIGNUMs | aws-lc `crypto/mem.c:195`: `OPENSSL_free` cleanses the whole allocation before freeing it. Reached via `ec_key.c:110` → `:45` (EC), `evp_extra/p_ed25519_asn1.c:17` (Ed25519), `fipsmodule/kem/kem.c:246-251` (ML-KEM), and `fipsmodule/bn/bn.c:45` (BIGNUM limbs, as freed by `RSA_free`) |
+| DH private and public values | aws-lc `fipsmodule/dh/dh.c:58-62` (`BN_clear_free`); our own private `Bn` in `dh.rs` uses `BN_clear_free` too |
+
+This crate never installs AWS-LC memory hooks (`free_impl` / `OPENSSL_memory_free`), which are the only paths around
+the cleanse in `OPENSSL_free`.
+
+**Not covered:** stack residue (for example the `digest::Digest` of the hybrid K, or a block mid-encryption) and copies
+the caller makes. Dart (lane 2) owns its buffers, including the PKCS#8 bytes, which it zeroizes right after
+`hsc_key_import` (§2).

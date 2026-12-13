@@ -1,5 +1,6 @@
 //! Host-key signature verification and user-key signing (spec §2.1, §5.2). No RSA verify (D7):
 //! Helix offers no RSA host-key algorithm.
+#![forbid(unsafe_code)]
 
 use crate::consts::*;
 use crate::error::Error;
