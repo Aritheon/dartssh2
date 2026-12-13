@@ -126,6 +126,18 @@ void main() {
     });
   });
 
+  test('FT3 non-EtM padding is random', () {
+    final padding = <int>[];
+    for (var n = 0; n < 64; n++) {
+      final packet = SSHPacket.pack(Uint8List(5), align: 16);
+      final length = SSHPacket.readPaddingLength(packet);
+      padding.addAll(packet.sublist(packet.length - length));
+    }
+    final zeros = padding.where((b) => b == 0).length;
+    // Random padding gives about 1/256 zero bytes; the old padding was all zero.
+    expect(zeros / padding.length, lessThan(0.05));
+  });
+
   test('FT7 MAC-mismatch error carries no MAC bytes', () async {
     final senderSocket = _CaptureSSHSocket();
     final sender = _etmSender(senderSocket);
