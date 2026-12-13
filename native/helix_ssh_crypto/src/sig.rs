@@ -49,6 +49,22 @@ pub enum Key {
     Rsa(RsaKeyPair),
 }
 
+/// Total length (header + contents) of the DER SEQUENCE at the start of `b`.
+fn der_len(b: &[u8]) -> Option<usize> {
+    let (&tag, rest) = b.split_first()?;
+    let (&l0, rest) = rest.split_first()?;
+    if tag != 0x30 {
+        return None;
+    }
+    if l0 < 0x80 {
+        return Some(2 + usize::from(l0));
+    }
+    let n = usize::from(l0 & 0x7f);
+    let lb = rest.get(..n).filter(|_| (1..=4).contains(&n))?;
+    let len = lb.iter().fold(0usize, |a, &x| (a << 8) | usize::from(x));
+    2usize.checked_add(n)?.checked_add(len)
+}
+
 fn rejected(e: KeyRejected) -> Error {
     // AWS-LC refuses RSA moduli under 2048 bits as "TooSmall" (aws-lc-rs rsa/key.rs:819); D7.
     if e.description_() == "TooSmall" {
@@ -61,6 +77,12 @@ fn rejected(e: KeyRejected) -> Error {
 impl Key {
     /// PKCS#8 (RFC 5208 v1 or RFC 5958 v2) for every alg; RSA 2048..=8192 bits.
     pub fn import(alg: u32, pkcs8: &[u8]) -> Result<Key, Error> {
+        if !matches!(alg, HSC_SIG_ED25519..=HSC_SIG_RSA_SHA256) {
+            return Err(Error::Arg);
+        }
+        if der_len(pkcs8) != Some(pkcs8.len()) {
+            return Err(Error::Key); // AWS-LC parses the first element and ignores trailing bytes
+        }
         match alg {
             HSC_SIG_ED25519 => Ed25519KeyPair::from_pkcs8(pkcs8)
                 .map(Key::Ed25519)

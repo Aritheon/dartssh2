@@ -107,6 +107,16 @@ unsafe fn handle<'a, T>(p: *mut T) -> Result<&'a mut T, Error> {
     unsafe { p.as_mut() }.ok_or(Error::Arg)
 }
 
+/// An output pointer the caller passed: non-null and aligned. Checked before any work, so an
+/// error never leaves an output written or a new handle leaked.
+fn out_ok<T>(p: *mut T) -> Result<(), Error> {
+    if p.is_null() || !p.is_aligned() {
+        Err(Error::Arg)
+    } else {
+        Ok(())
+    }
+}
+
 /// Hand ownership of a new handle to the caller.
 fn into_raw<T>(v: T) -> *mut T {
     Box::into_raw(Box::new(v))
@@ -140,9 +150,8 @@ fn kex_out(
     cap: usize,
     len: *mut usize,
 ) -> Result<(), Error> {
-    if out.is_null() || len.is_null() {
-        return Err(Error::Arg);
-    }
+    out_ok(out)?;
+    out_ok(len)?;
     // SAFETY: checked by `output`; contract: `cap` writable bytes.
     let buf = unsafe { output(client_pub, cap)? };
     let (kex, public) = made?;
@@ -186,9 +195,7 @@ pub extern "C" fn hsc_kex_finish(
     h_len: *mut usize,
 ) -> i32 {
     code(boundary(|| {
-        if h_len.is_null() {
-            return Err(Error::Arg);
-        }
+        out_ok(h_len)?;
         disjoint(server_pub, len, h_out, cap)?;
         disjoint(h_prefix, prefix_len, h_out, cap)?;
         // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
@@ -226,7 +233,9 @@ pub extern "C" fn hsc_kex_derive(
     rx: *mut *mut HscDir,
 ) -> i32 {
     code(boundary(|| {
-        if tx.is_null() || rx.is_null() || tx == rx {
+        out_ok(tx)?;
+        out_ok(rx)?;
+        if tx == rx {
             return Err(Error::Arg);
         }
         // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
@@ -252,8 +261,9 @@ pub extern "C" fn hsc_kex_free(k: *mut HscKex) {
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_dir_sealed_len(d: *const HscDir, payload_len: usize) -> usize {
     boundary(|| {
-        // SAFETY: NULL or a live handle from hsc_kex_derive (header contract).
-        let h = unsafe { d.as_ref() }.ok_or(Error::Arg)?;
+        // SAFETY: NULL or a live handle from hsc_kex_derive (header contract); `handle` checks
+        // NULL and alignment like every other entry point.
+        let h = unsafe { handle(d.cast_mut())? };
         h.get()?.sealed_len(payload_len).ok_or(Error::Arg)
     })
     .unwrap_or(0)
@@ -366,9 +376,7 @@ pub extern "C" fn hsc_key_import(
 ) -> i32 {
     code(boundary(|| {
         init::ready()?;
-        if out.is_null() {
-            return Err(Error::Arg);
-        }
+        out_ok(out)?;
         // SAFETY: checked by `input`; contract: `len` readable bytes (copied, not kept).
         let der = unsafe { input(pkcs8, len)? };
         let key = crate::sig::Key::import(alg, der)?;
@@ -387,9 +395,7 @@ pub extern "C" fn hsc_key_sign(
     sig_len: *mut usize,
 ) -> i32 {
     code(boundary(|| {
-        if sig_len.is_null() {
-            return Err(Error::Arg);
-        }
+        out_ok(sig_len)?;
         disjoint(msg, len, sig, cap)?;
         // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
         let (h, m, out) = unsafe { (handle(key)?, input(msg, len)?, output(sig, cap)?) };

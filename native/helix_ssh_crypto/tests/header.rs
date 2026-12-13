@@ -82,3 +82,20 @@ fn no_mangle_items_are_exactly_the_declared_exports() {
         .collect();
     assert_eq!(found, declared);
 }
+
+/// M5: raw handle pointers become references only inside `handle()` (NULL + alignment checked).
+#[test]
+fn handles_are_dereferenced_only_through_handle() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ffi.rs")).unwrap();
+    let code: String = src
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(code.matches(".as_ref()").count(), 0, "use handle()");
+    assert_eq!(
+        code.matches(".as_mut()").count(),
+        1,
+        "only handle() may call as_mut"
+    );
+}
