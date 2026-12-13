@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:asn1lib/asn1lib.dart';
@@ -283,5 +284,14 @@ MAA=
     final signature2 = keypair2.sign(dataToSign);
 
     expect(signature1.signature, signature2.signature);
+  });
+
+  test('FT12 toPem draws checkInt from Random.secure', () {
+    // checkInt is random by construction, so no output test can tell a
+    // CSPRNG from Random(); pin the source instead.
+    final source = File('lib/src/ssh_key_pair.dart').readAsStringSync();
+    expect(source, contains('Random.secure()'));
+    expect(RegExp(r'\bRandom\(\)').hasMatch(source), isFalse,
+        reason: 'a plain Random() is not a CSPRNG');
   });
 }
