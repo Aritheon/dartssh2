@@ -473,8 +473,13 @@ class SSHTransport {
       _processData();
     } on SSHError catch (e, stackTrace) {
       closeWithError(e, stackTrace);
-    } catch (e) {
-      rethrow;
+    } catch (e, stackTrace) {
+      // Peer bytes that break a decoder (RangeError, FormatException, a
+      // plain Exception from a key parser...) must still close the transport
+      // and reach `done`; rethrowing left `done` pending and the socket open.
+      // Fixed text: the type only, never the bytes.
+      closeWithError(
+          SSHPacketError('Malformed packet (${e.runtimeType})'), stackTrace);
     }
   }
 

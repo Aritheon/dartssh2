@@ -4,6 +4,8 @@ import 'dart:mirrors';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dartssh2/src/kex/kex_x25519.dart';
+import 'package:dartssh2/src/ssh_message.dart';
 import 'package:dartssh2/src/ssh_packet.dart';
 import 'package:dartssh2/src/utils/cipher_ext.dart';
 import 'package:test/test.dart';
@@ -72,6 +74,24 @@ double _consecutiveFraction(List<Uint8List> paddings) {
   return consecutive / pairs;
 }
 
+/// Feeds [bytes] to a fresh client transport (after [setUp]) and returns what
+/// `done` delivered, or 'hang' after 2 s. Errors that escape `_onSocketData`
+/// are collected in [uncaught].
+Future<Object?> _deliver(List<int> bytes, List<Object> uncaught,
+    {void Function(SSHTransport t)? setUp}) {
+  final outcome = Completer<Object?>();
+  runZonedGuarded(() {
+    final socket = _CaptureSSHSocket();
+    final t = SSHTransport(socket);
+    setUp?.call(t);
+    t.done.then((_) => outcome.complete('closed without error'),
+        onError: (Object e) => outcome.complete(e));
+    socket.addIncomingBytes(Uint8List.fromList(bytes));
+  }, (e, _) => uncaught.add(e));
+  return outcome.future
+      .timeout(const Duration(seconds: 2), onTimeout: () => 'hang');
+}
+
 void main() {
   group('FT2 padding', () {
     test('EtM padding is random', () {
@@ -136,6 +156,50 @@ void main() {
     final zeros = padding.where((b) => b == 0).length;
     // Random padding gives about 1/256 zero bytes; the old padding was all zero.
     expect(zeros / padding.length, lessThan(0.05));
+  });
+
+  group('FT14 malformed input ends in an SSHError on done', () {
+    final version = 'SSH-2.0-OpenSSH_9.9\r\n'.codeUnits;
+    // Review repros (lane review-ssh-fasttrack, 80f15ad): cleartext bytes
+    // anyone on the path can send before NEWKEYS.
+    final cases = <String, List<int>>{
+      'packet_length 0': [0, 0, 0, 0],
+      'padding_length > packet_length': [0, 0, 0, 8, 200, 1, 2, 3, 4, 5, 6, 7],
+    };
+    for (final entry in cases.entries) {
+      test(entry.key, () async {
+        final uncaught = <Object>[];
+        final result = await _deliver([...version, ...entry.value], uncaught);
+        expect(uncaught, isEmpty,
+            reason: 'escaped _onSocketData: $uncaught; done: $result');
+        expect(result, isA<SSHPacketError>());
+      });
+    }
+
+    test('malformed ECDSA host key in the KEX reply', () async {
+      // RFC 5656 §4 wire order (msg_kex_ecdh.dart's encode() writes Q_S
+      // before K_S, so it cannot build a client-bound reply).
+      final reply = (SSHMessageWriter()
+            ..writeUint8(31)
+            ..writeString(Uint8List.fromList([0, 0, 0, 1, 0x41]))
+            ..writeString(SSHKexX25519().publicKey)
+            ..writeString(Uint8List(0)))
+          .takeBytes();
+      final uncaught = <Object>[];
+      final result = await _deliver(
+        [...version, ...SSHPacket.pack(reply, align: 8)],
+        uncaught,
+        setUp: (t) {
+          _set(t, '_remoteKexInit', Uint8List(0));
+          _set(t, '_kexType', SSHKexType.x25519);
+          _set(t, '_kex', SSHKexX25519());
+          _set(t, '_hostkeyType', SSHHostkeyType.ecdsa256);
+        },
+      );
+      expect(uncaught, isEmpty,
+          reason: 'escaped _onSocketData: $uncaught; done: $result');
+      expect(result, isA<SSHError>());
+    });
   });
 
   test('FT7b a wrong-size MAC is a packet error with no MAC bytes', () {
