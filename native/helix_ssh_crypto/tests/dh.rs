@@ -63,7 +63,21 @@ fn f_out_of_range() {
     ] {
         assert_eq!(dh.compute(&f).err(), Some(Error::PeerKey), "f = {name}");
     }
-    assert!(dh.compute(&[2u8]).is_ok(), "f = 2 is in range");
+    // M2 (OpenSSH dh_pub_is_valid): fewer than 4 bits set is refused even when in range.
+    assert_eq!(
+        dh.compute(&[2u8]).err(),
+        Some(Error::PeerKey),
+        "f = 2 has 1 bit set"
+    );
+    assert_eq!(
+        dh.compute(&[0x07]).err(),
+        Some(Error::PeerKey),
+        "3 bits set"
+    );
+    assert!(
+        dh.compute(&[0x0f]).is_ok(),
+        "f = 0x0f: in range, 4 bits set"
+    );
     assert!(
         dh.compute(&add_small(&p, -2)).is_ok(),
         "f = p-2 is in range"

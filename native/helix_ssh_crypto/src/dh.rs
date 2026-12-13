@@ -180,7 +180,11 @@ impl Dh {
 
     /// Shared secret for the server's f (unsigned big-endian, 1..257 bytes), padded to 256 bytes.
     pub fn compute(&self, f: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
-        if f.is_empty() || f.len() > P_BYTES + 1 {
+        // OpenSSH dh_pub_is_valid (dh.c): also refuse f with fewer than 4 bits set.
+        if f.is_empty()
+            || f.len() > P_BYTES + 1
+            || f.iter().map(|b| b.count_ones()).sum::<u32>() < 4
+        {
             return Err(Error::PeerKey);
         }
         let f = Bn::from_be(f, false)?;

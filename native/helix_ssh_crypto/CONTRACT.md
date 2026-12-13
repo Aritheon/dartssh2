@@ -73,6 +73,8 @@ A direction's counter advances only when `hsc_dir_seal` / `hsc_dir_open` return 
 | RSA user-auth signing (`hsc_key_import`, `HSC_SIG_RSA_SHA256`) | 2048–8192-bit moduli | < 2048 → `HSC_ERR_KEY_WEAK` (distinct, so the UI can say "this RSA key is too weak; create an Ed25519 or RSA-4096 key"); > 8192 or malformed → `HSC_ERR_KEY` |
 | RSA host-key verification | not offered: Helix's policy negotiates no RSA host key (spec §2.2) | `hsc_verify` with an RSA alg → `HSC_ERR_ARG` |
 
+
+**Per-packet allocation.** `hsc_dir_seal`, `hsc_dir_open_len` and `hsc_dir_open` allocate no packet-sized buffer: the receive scratch is allocated once per direction. aws-lc-rs 1.20.0 allocates one small HMAC context per seal/open (`hmac::Context::with_key`, src/hmac.rs:218,222), and AWS-LC cleanses it on free (`OPENSSL_free`, §8). A raw aws-lc-sys HMAC would avoid it, but only with new `unsafe` outside ffi.rs/dh.rs (spec §5.5). Revisit only if lane 3's bench shows the allocation matters. `tests/review_noalloc.rs` keeps the repro, `#[ignore]`d with this reason.
 ## 4. Error codes → Dart errors (spec §5.5)
 
 No error carries bytes, lengths of secrets, or any key material.
