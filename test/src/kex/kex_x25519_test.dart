@@ -41,12 +41,17 @@ void main() {
       expect(sharedSecret, equals(remoteSharedSecret));
     });
 
-    test('should handle invalid public key length in computeSecret', () {
-      final invalidPublicKey = Uint8List(31); // Invalid length
-
-      expect(() => kex.computeSecret(invalidPublicKey),
-          throwsA(isA<ArgumentError>()));
-    });
+    // FT5b: a wrong-length server key is a handshake failure. An
+    // ArgumentError is not an SSHError and escaped the socket listener.
+    for (final length in [0, 31, 33]) {
+      test('rejects a $length-byte peer key as a handshake error', () {
+        expect(
+          () => kex.computeSecret(Uint8List(length)),
+          throwsA(isA<SSHHandshakeError>().having((e) => e.message, 'message',
+              'curve25519 reply must be 32 bytes, got $length')),
+        );
+      });
+    }
 
     test('should handle valid inputs for scalar multiplication indirectly', () {
       // This test is intended to indirectly verify the behavior of scalar multiplication

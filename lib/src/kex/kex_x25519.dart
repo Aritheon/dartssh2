@@ -21,6 +21,14 @@ class SSHKexX25519 implements SSHKexECDH {
 
   @override
   BigInt computeSecret(Uint8List remotePublicKey) {
+    // Same check as the hybrid kex: a malformed reply is a handshake error
+    // (an ArgumentError from scalseMult would escape the socket listener).
+    if (remotePublicKey.length != _ScalarMult.groupElementLength) {
+      throw SSHHandshakeError(
+        'curve25519 reply must be ${_ScalarMult.groupElementLength} bytes, '
+        'got ${remotePublicKey.length}',
+      );
+    }
     final secret = _ScalarMult.scalseMult(privateKey, remotePublicKey);
     // RFC 8731 §3: a low-order peer key gives an all-zero secret; abort.
     if (secret.fold<int>(0, (acc, b) => acc | b) == 0) {
