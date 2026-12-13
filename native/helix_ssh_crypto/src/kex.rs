@@ -177,6 +177,11 @@ impl Kex {
         ))
     }
 
+    /// Length of H for this kex (32, 48 or 64).
+    pub fn hash_len(&self) -> usize {
+        hash_for(self.alg).output_len()
+    }
+
     /// Validates the server's value, computes K and H = HASH(h_prefix || enc(K)); returns H.
     pub fn finish(&mut self, server_pub: &[u8], h_prefix: &[u8]) -> Result<Vec<u8>, Error> {
         if !matches!(self.state, State::Fresh(_)) {

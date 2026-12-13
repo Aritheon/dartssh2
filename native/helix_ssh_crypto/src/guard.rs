@@ -32,13 +32,18 @@ impl<T> Handle<T> {
         }
     }
 
-    /// Runs `f` on the inner value; a panic inside poisons the handle and returns `Internal`.
+    /// Runs `f` on the inner value. A panic, or an `Internal` error (an AWS-LC failure), poisons the
+    /// handle (fail closed; the header promises this for HSC_ERR_INTERNAL).
     pub fn call<R>(&mut self, f: impl FnOnce(&mut T) -> Result<R, Error>) -> Result<R, Error> {
         if self.poisoned {
             return Err(Error::Poisoned);
         }
         let inner = &mut self.inner;
         match catch_unwind(AssertUnwindSafe(|| f(inner))) {
+            Ok(Err(Error::Internal)) => {
+                self.poisoned = true;
+                Err(Error::Internal)
+            }
             Ok(r) => r,
             Err(_) => {
                 self.poisoned = true;
@@ -67,6 +72,22 @@ mod tests {
         assert!(h.is_poisoned());
         assert_eq!(h.call(|v| Ok(*v)), Err(Error::Poisoned));
         assert_eq!(h.get().err(), Some(Error::Poisoned));
+    }
+
+    #[test]
+    fn internal_error_poisons() {
+        let mut h = Handle::new(0u8);
+        assert_eq!(
+            h.call(|_| -> Result<(), Error> { Err(Error::Internal) }),
+            Err(Error::Internal)
+        );
+        assert_eq!(h.call(|v| Ok(*v)), Err(Error::Poisoned));
+        let mut h = Handle::new(0u8);
+        assert_eq!(
+            h.call(|_| -> Result<(), Error> { Err(Error::Mac) }),
+            Err(Error::Mac)
+        );
+        assert_eq!(h.call(|v| Ok(*v)), Ok(0), "ordinary errors do not poison");
     }
 
     #[test]
