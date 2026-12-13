@@ -89,6 +89,28 @@ void main() {
     expect(hostTripleFor('linux_x64'), 'x86_64-unknown-linux-gnu');
   });
 
+  // Without the deployment target, cc builds C objects for the SDK version
+  // while rustc links for iOS 10.0, and the link fails on ___chkstk_darwin.
+  group('appleDeploymentEnv', () {
+    test('macOS 13', () {
+      expect(appleDeploymentEnv(targetOS: 'macos', macOSTargetVersion: 13), {
+        'MACOSX_DEPLOYMENT_TARGET': '13.0',
+      });
+    });
+    test('iOS 15', () {
+      expect(appleDeploymentEnv(targetOS: 'ios', iOSTargetVersion: 15), {
+        'IPHONEOS_DEPLOYMENT_TARGET': '15.0',
+      });
+    });
+    test('android: nothing', () {
+      expect(appleDeploymentEnv(targetOS: 'android'), isEmpty);
+    });
+    test('Apple without a version throws', () {
+      expect(() => appleDeploymentEnv(targetOS: 'macos'), throwsStateError);
+      expect(() => appleDeploymentEnv(targetOS: 'ios'), throwsStateError);
+    });
+  });
+
   // The injected RUSTUP_AUTO_INSTALL=0 is what stops a download: with an empty
   // rustup home, real rustup refuses instead of fetching the pinned toolchain.
   test('rustup with the injected env refuses to install', () async {

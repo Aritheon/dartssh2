@@ -74,3 +74,25 @@ String hostTripleFor(String abi) => switch (abi) {
   'linux_arm64' => 'aarch64-unknown-linux-gnu',
   _ => throw StateError('helix_ssh_crypto: no rustup host for $abi'),
 };
+
+/// The Apple deployment target for cc and rustc. The hook runner strips the
+/// environment and native_toolchain_rust 1.1.2 does not set it, so without it
+/// cc builds C objects for the SDK version while rustc links for iOS 10.0 and
+/// the link fails on `___chkstk_darwin`. [targetOS] is a code_assets `OS.name`.
+/// ponytail: major version only (code_assets' targetVersion), `<major>.0`.
+Map<String, String> appleDeploymentEnv({
+  required String targetOS,
+  int? macOSTargetVersion,
+  int? iOSTargetVersion,
+}) {
+  final (key, version) = switch (targetOS) {
+    'macos' => ('MACOSX_DEPLOYMENT_TARGET', macOSTargetVersion),
+    'ios' => ('IPHONEOS_DEPLOYMENT_TARGET', iOSTargetVersion),
+    _ => (null, null),
+  };
+  if (key == null) return {};
+  if (version == null) {
+    throw StateError('helix_ssh_crypto: no $targetOS deployment target');
+  }
+  return {key: '$version.0'};
+}

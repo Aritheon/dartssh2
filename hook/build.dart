@@ -4,7 +4,8 @@
 // `rustup show active-toolchain` with the hook's inherited environment, and its
 // extraCargoEnvironmentVariables reach only `cargo build`. So this wires
 // RustBuildRunner exactly as RustBuilder.run 1.1.2 does, but with a
-// ProcessRunner that adds rustToolchainEnv() to EVERY rustup call. It imports
+// ProcessRunner that adds rustToolchainEnv() and appleDeploymentEnv() to
+// EVERY rustup call (`rustup run ... cargo build` passes them to cc and rustc). It imports
 // package:native_toolchain_rust/src/{build_runner,process_runner,
 // crate_resolver,toml_parsing,build_environment,crate_info_validator,
 // dependency_discoverer}.dart; native_toolchain_rust is pinned exactly
@@ -15,6 +16,7 @@
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
+import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_rust/native_toolchain_rust.dart';
@@ -43,6 +45,19 @@ void main(List<String> args) async {
       crateDir: crateDir,
       fileExists: (p) => File(p).existsSync(),
       dirExists: (p) => Directory(p).existsSync(),
+    );
+    final code = input.config.code;
+    final os = code.targetOS;
+    env.addAll(
+      appleDeploymentEnv(
+        targetOS: os.name,
+        macOSTargetVersion: os == OS.macOS
+            ? code.macOS.deploymentVersion.major
+            : null,
+        iOSTargetVersion: os == OS.iOS
+            ? code.iOS.deploymentVersion.major
+            : null,
+      ),
     );
 
     final logger = Logger.detached('helix_ssh_crypto')
