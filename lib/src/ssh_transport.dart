@@ -820,7 +820,7 @@ class SSHTransport {
 
     final expectedMac = _remoteMac!.finish();
 
-    if (!expectedMac.equals(actualMac)) {
+    if (!constantTimeEquals(expectedMac, actualMac)) {
       throw SSHPacketError(
         'MAC mismatch, expected: $expectedMac, actual: $actualMac',
       );
