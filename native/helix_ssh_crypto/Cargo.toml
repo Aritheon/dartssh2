@@ -18,7 +18,7 @@ test-vectors = []
 [dependencies]
 # Configured only through features: build hooks strip the environment (spec §5.7).
 aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
-aws-lc-sys = { version = "=0.48.0", default-features = false }
+aws-lc-sys = { version = "=0.48.0", default-features = false, features = ["all-bindings"] } # DH_* (group 14)
 zeroize = { version = "=1.9.2", features = ["zeroize_derive"] }
 
 [dev-dependencies]
