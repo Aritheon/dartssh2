@@ -566,6 +566,7 @@ class SSHTransport {
   void close() {
     printDebug?.call('SSHTransport.close');
     _freeNative();
+    _rekeyPendingPackets.clear();
     if (isClosed) return;
     _socketSubscription?.cancel();
     _socketSubscription = null;
@@ -577,6 +578,7 @@ class SSHTransport {
   void closeWithError(SSHError error, [StackTrace? stackTrace]) {
     printDebug?.call('SSHTransport.closeWithError $error');
     _freeNative();
+    _rekeyPendingPackets.clear();
     if (isClosed) return;
     _socketSubscription?.cancel();
     _socketSubscription = null;

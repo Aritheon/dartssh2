@@ -514,6 +514,21 @@ void main() {
     }
   });
 
+  // Earlier re-review R1: close drops the packets held during a key exchange.
+  test('held packets are cleared on close', () async {
+    final link = _Link(_ciphers.first, _macs.first);
+    await link.ready;
+    link.client.rekey();
+    link.client.sendPacket(_payload(Random(6), 100));
+    final held = transportField<List<Object?>>(
+      link.client,
+      '_rekeyPendingPackets',
+    );
+    expect(held, hasLength(1));
+    link.close();
+    expect(held, isEmpty);
+  });
+
   test('loopback handshake + 10 packets each way inside Isolate.run', () async {
     final [toServer, atServer, toClient, atClient] = await Isolate.run(
       _isolateLoopback,
