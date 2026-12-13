@@ -61,6 +61,34 @@ Map<String, String> rustToolchainEnv({
   };
 }
 
+/// Throws [StateError] unless [targetTriple]'s standard library is installed
+/// in the pinned toolchain. rustup older than 1.28 ignores
+/// RUSTUP_AUTO_INSTALL=0 and would fetch a missing target; this refuses first.
+void requireRustTarget({
+  required String rustupHome,
+  required String channel,
+  required String hostTriple,
+  required String targetTriple,
+  required bool Function(String path) dirExists,
+}) {
+  final sep = hostTriple.contains('windows') ? r'\' : '/';
+  final dir = [
+    rustupHome,
+    'toolchains',
+    '$channel-$hostTriple',
+    'lib',
+    'rustlib',
+    targetTriple,
+  ].join(sep);
+  if (!dirExists(dir)) {
+    throw StateError(
+      'helix_ssh_crypto: the Rust target $targetTriple is missing from '
+      'toolchain $channel ($dir). The build will not install it. Install it '
+      'with: rustup target add $targetTriple --toolchain $channel',
+    );
+  }
+}
+
 String _parent(String path, String sep) =>
     path.substring(0, path.lastIndexOf(sep));
 

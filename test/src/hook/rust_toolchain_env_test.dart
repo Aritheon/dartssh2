@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../../hook/build.dart' as hook;
 import '../../../hook/rust_toolchain_env.dart';
 
 void main() {
@@ -104,6 +105,48 @@ void main() {
         ),
       ),
     );
+  });
+
+  // m3: rustup < 1.28 ignores RUSTUP_AUTO_INSTALL and would fetch a missing
+  // target, so the hook requires the build target's rustlib dir itself.
+  group('requireRustTarget', () {
+    const tc = '/x/.rustup/toolchains/1.100.1-aarch64-apple-darwin';
+    void check(Set<String> dirs) => requireRustTarget(
+      rustupHome: '/x/.rustup',
+      channel: channel,
+      hostTriple: host,
+      targetTriple: 'aarch64-apple-ios',
+      dirExists: dirs.contains,
+    );
+
+    test('target installed: passes', () {
+      check({'$tc/lib/rustlib/aarch64-apple-ios'});
+    });
+
+    test('target missing: error names the path and rustup target add', () {
+      expect(
+        () => check({tc, '$tc/lib/rustlib/aarch64-apple-darwin'}),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('$tc/lib/rustlib/aarch64-apple-ios'),
+              contains('will not install'),
+              contains(
+                'rustup target add aarch64-apple-ios --toolchain 1.100.1',
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  });
+
+  // m2: a Cargo.toml edited without its lock fails instead of re-resolving.
+  test('cargo build runs with --locked', () {
+    // ignore: experimental_member_use (pinned 1.1.2; see hook/build.dart)
+    expect(hook.helixRustBuilder.extraCargoBuildArgs, contains('--locked'));
   });
 
   test('no rustup anywhere: error says how to install it', () {

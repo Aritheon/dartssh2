@@ -7,6 +7,7 @@
 // ProcessRunner that adds rustToolchainEnv() and appleDeploymentEnv() to
 // EVERY rustup call (`rustup run ... cargo build` passes them to cc and rustc). It imports
 // package:native_toolchain_rust/src/{build_runner,process_runner,
+// config_mapping (CodeConfig.targetTriple, for requireRustTarget),
 // crate_resolver,toml_parsing,build_environment,crate_info_validator,
 // dependency_discoverer}.dart; native_toolchain_rust is pinned exactly
 // (pubspec: 1.1.2), and if a bump moves or changes any of them this file stops
@@ -22,6 +23,7 @@ import 'package:logging/logging.dart';
 import 'package:native_toolchain_rust/native_toolchain_rust.dart';
 import 'package:native_toolchain_rust/src/build_environment.dart';
 import 'package:native_toolchain_rust/src/build_runner.dart';
+import 'package:native_toolchain_rust/src/config_mapping.dart';
 import 'package:native_toolchain_rust/src/crate_info_validator.dart';
 import 'package:native_toolchain_rust/src/crate_resolver.dart';
 import 'package:native_toolchain_rust/src/dependency_discoverer.dart';
@@ -32,24 +34,42 @@ import 'rust_toolchain_env.dart';
 
 const _crate = 'native/helix_ssh_crypto';
 
+// The test-vectors feature is never enabled here (CONTRACT §7). --locked: a
+// Cargo.toml changed without its Cargo.lock fails instead of re-resolving.
+const helixRustBuilder = RustBuilder(
+  assetName: 'src/crypto/hsc_ffi.dart',
+  cratePath: _crate,
+  extraCargoBuildArgs: ['--locked'],
+);
+
 void main(List<String> args) async {
   await build(args, (input, output) async {
     // Before rustup is looked up: a build without code assets needs none.
     if (!input.config.buildCodeAssets) return;
     final crateDir = input.packageRoot.resolve('$_crate/').toFilePath();
+    final channel = pinnedChannel(
+      File('${crateDir}rust-toolchain.toml').readAsStringSync(),
+    );
+    final hostTriple = hostTripleFor(Abi.current().toString());
+    bool dirExists(String p) => Directory(p).existsSync();
     final env = rustToolchainEnv(
       pathVar: Platform.environment['PATH'] ?? '',
       home: Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'],
-      channel: pinnedChannel(
-        File('${crateDir}rust-toolchain.toml').readAsStringSync(),
-      ),
-      hostTriple: hostTripleFor(Abi.current().toString()),
+      channel: channel,
+      hostTriple: hostTriple,
       crateDir: crateDir,
       fileExists: (p) => File(p).existsSync(),
-      dirExists: (p) => Directory(p).existsSync(),
+      dirExists: dirExists,
       resolveLinks: (p) => File(p).resolveSymbolicLinksSync(),
     );
     final code = input.config.code;
+    requireRustTarget(
+      rustupHome: env['RUSTUP_HOME']!,
+      channel: channel,
+      hostTriple: hostTriple,
+      targetTriple: code.targetTriple,
+      dirExists: dirExists,
+    );
     final os = code.targetOS;
     env.addAll(
       appleDeploymentEnv(
@@ -71,13 +91,8 @@ void main(List<String> args) async {
         ),
       );
     final tomlFactory = TomlDocumentWrapperFactory(logger);
-    // The test-vectors feature is never enabled here (CONTRACT §7).
-    const builder = RustBuilder(
-      assetName: 'src/crypto/hsc_ffi.dart',
-      cratePath: _crate,
-    );
     await RustBuildRunner(
-      config: builder,
+      config: helixRustBuilder,
       logger: logger,
       processRunner: _EnvProcessRunner(ProcessRunner(logger), env),
       crateDirectoryResolver: const CrateDirectoryResolver(),
