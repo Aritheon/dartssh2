@@ -4,6 +4,7 @@ import 'dart:mirrors';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dartssh2/src/kex/kex_nist.dart';
 import 'package:dartssh2/src/kex/kex_x25519.dart';
 import 'package:dartssh2/src/ssh_message.dart';
 import 'package:dartssh2/src/ssh_packet.dart';
@@ -82,12 +83,27 @@ void _checkPadding(int padding, int span, int align, String where) {
 /// Feeds [bytes] to a fresh client transport (after [setUp]) and returns what
 /// `done` delivered, or 'hang' after 2 s. Errors that escape `_onSocketData`
 /// are collected in [uncaught].
+/// The socket of the last [_deliver] call.
+late _CaptureSSHSocket _lastSocket;
+
+/// A KEX_ECDH_REPLY in RFC 5656 §4 wire order (msg_kex_ecdh.dart's encode()
+/// writes Q_S before K_S, so it cannot build a client-bound reply).
+Uint8List _kexReply(List<int> hostKey, List<int> serverKey) => SSHPacket.pack(
+    (SSHMessageWriter()
+          ..writeUint8(31)
+          ..writeString(Uint8List.fromList(hostKey))
+          ..writeString(Uint8List.fromList(serverKey))
+          ..writeString(Uint8List(0)))
+        .takeBytes(),
+    align: 8);
+
 Future<Object?> _deliver(List<int> bytes, List<Object> uncaught,
-    {void Function(SSHTransport t)? setUp}) {
+    {void Function(SSHTransport t)? setUp,
+    SSHTransport Function(SSHSocket socket)? create}) {
   final outcome = Completer<Object?>();
   runZonedGuarded(() {
-    final socket = _CaptureSSHSocket();
-    final t = SSHTransport(socket);
+    final socket = _lastSocket = _CaptureSSHSocket();
+    final t = create?.call(socket) ?? SSHTransport(socket);
     setUp?.call(t);
     t.done.then((_) => outcome.complete('closed without error'),
         onError: (Object e) => outcome.complete(e));
@@ -256,6 +272,7 @@ void main() {
         expect(uncaught, isEmpty,
             reason: 'escaped _onSocketData: $uncaught; done: $result');
         expect(result, isA<SSHPacketError>());
+        expect(_lastSocket.destroyed, isTrue);
       });
     }
 
@@ -282,6 +299,28 @@ void main() {
       expect(uncaught, isEmpty,
           reason: 'escaped _onSocketData: $uncaught; done: $result');
       expect(result, isA<SSHError>());
+      expect(_lastSocket.destroyed, isTrue);
+    });
+
+    test('ECDH reply that pointycastle cannot decode (ArgumentError path)',
+        () async {
+      final uncaught = <Object>[];
+      final result = await _deliver(
+        [
+          ...version,
+          ..._kexReply([0, 0, 0, 1, 0x41], [0x04, 1, 2, 3])
+        ],
+        uncaught,
+        setUp: (t) {
+          _set(t, '_remoteKexInit', Uint8List(0));
+          _set(t, '_kexType', SSHKexType.nistp256);
+          _set(t, '_kex', SSHKexNist.p256());
+          _set(t, '_hostkeyType', SSHHostkeyType.ecdsa256);
+        },
+      );
+      expect(uncaught, isEmpty, reason: 'escaped: $uncaught; done: $result');
+      expect(result, isA<SSHHandshakeError>());
+      expect(_lastSocket.destroyed, isTrue);
     });
   });
 
@@ -375,8 +414,11 @@ class _CaptureSSHSocket implements SSHSocket {
     await _inputController.close();
   }
 
+  var destroyed = false;
+
   @override
   void destroy() {
+    destroyed = true;
     if (!_doneCompleter.isCompleted) _doneCompleter.complete();
     unawaited(_inputController.close());
   }
