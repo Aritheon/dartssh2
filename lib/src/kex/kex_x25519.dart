@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_kex.dart';
 import 'package:dartssh2/src/utils/bigint.dart';
 import 'package:dartssh2/src/utils/list.dart';
@@ -21,6 +22,10 @@ class SSHKexX25519 implements SSHKexECDH {
   @override
   BigInt computeSecret(Uint8List remotePublicKey) {
     final secret = _ScalarMult.scalseMult(privateKey, remotePublicKey);
+    // RFC 8731 §3: a low-order peer key gives an all-zero secret; abort.
+    if (secret.fold<int>(0, (acc, b) => acc | b) == 0) {
+      throw SSHHandshakeError('curve25519: invalid peer public key');
+    }
     return decodeBigIntWithSign(1, secret);
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:dartssh2/src/kex/kex_x25519.dart';
+import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -60,5 +61,22 @@ void main() {
       expect(validSharedSecret, isNotNull);
       expect(validSharedSecret.bitLength, greaterThan(0));
     });
+  });
+
+  group('FT4 low-order peer keys (RFC 8731 §3)', () {
+    // u = 0 and u = 1 both give an all-zero shared secret.
+    final lowOrder = {
+      'u=0': Uint8List(32),
+      'u=1': Uint8List(32)..[0] = 1,
+    };
+    for (final entry in lowOrder.entries) {
+      test('rejects ${entry.key}', () {
+        expect(
+          () => SSHKexX25519().computeSecret(entry.value),
+          throwsA(isA<SSHHandshakeError>()
+              .having((e) => e.message, 'message', isNot(contains('0x')))),
+        );
+      });
+    }
   });
 }
