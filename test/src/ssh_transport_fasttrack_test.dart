@@ -4,13 +4,22 @@ import 'dart:mirrors';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dartssh2/src/ssh_packet.dart';
 import 'package:dartssh2/src/utils/cipher_ext.dart';
 import 'package:test/test.dart';
 
 final _transportLibrary = reflectClass(SSHTransport).owner as LibraryMirror;
+final _packetLibrary = reflectClass(SSHPacketSN).owner as LibraryMirror;
 
 void _set(SSHTransport t, String field, Object? value) => reflect(t)
     .setField(MirrorSystem.getSymbol(field, _transportLibrary), value);
+
+void _setSequence(SSHTransport t, String field, int value) {
+  final sn = reflect(t)
+      .getField(MirrorSystem.getSymbol(field, _transportLibrary))
+      .reflectee;
+  reflect(sn).setField(MirrorSystem.getSymbol('_value', _packetLibrary), value);
+}
 
 Uint8List _bytes(int length, int seed) =>
     Uint8List.fromList(List<int>.generate(length, (i) => (seed + i) & 0xff));
@@ -31,6 +40,9 @@ SSHTransport _etmSender(_CaptureSSHSocket socket) {
           .createCipher(_ctrKey, _ctrIv, forEncryption: true));
   _set(t, '_localMac', SSHMacType.hmacSha256Etm.createMac(_macKey));
   _set(t, '_kexInProgress', false);
+  // The constructor's KEXINIT used sequence 0; restart so a receiver at 0
+  // computes the same MAC.
+  _setSequence(t, '_localPacketSN', 0);
   return t;
 }
 
@@ -112,6 +124,40 @@ void main() {
       expect(_consecutiveFraction(paddings), lessThan(0.05));
       sender.close();
     });
+  });
+
+  test('FT7 MAC-mismatch error carries no MAC bytes', () async {
+    final senderSocket = _CaptureSSHSocket();
+    final sender = _etmSender(senderSocket);
+    final packet = _sendOneByteEach(sender, senderSocket, 1).single;
+    final tampered = Uint8List.fromList(packet)..[packet.length - 1] ^= 0x01;
+    final sentMac = packet.sublist(packet.length - 32);
+    final tamperedMac = tampered.sublist(tampered.length - 32);
+
+    final receiverSocket = _CaptureSSHSocket();
+    final receiver = SSHTransport(receiverSocket);
+    _set(receiver, '_remoteVersion', 'SSH-2.0-test');
+    _set(receiver, '_serverCipherType', SSHCipherType.aes128ctr);
+    _set(receiver, '_serverMacType', SSHMacType.hmacSha256Etm);
+    _set(
+        receiver,
+        '_decryptCipher',
+        SSHCipherType.aes128ctr
+            .createCipher(_ctrKey, _ctrIv, forEncryption: false));
+    _set(receiver, '_remoteMac', SSHMacType.hmacSha256Etm.createMac(_macKey));
+    _setSequence(receiver, '_remotePacketSN', 0);
+    receiverSocket.addIncomingBytes(tampered);
+
+    await expectLater(
+      receiver.done,
+      throwsA(isA<SSHPacketError>()
+          .having((e) => e.toString(), 'text', contains('MAC mismatch'))
+          .having(
+              (e) => e.toString(), 'text', isNot(contains(sentMac.toString())))
+          .having((e) => e.toString(), 'text',
+              isNot(contains(tamperedMac.toString())))),
+    );
+    sender.close();
   });
 }
 

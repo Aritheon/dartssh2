@@ -817,9 +817,9 @@ class SSHTransport {
     final expectedMac = _remoteMac!.finish();
 
     if (!constantTimeEquals(expectedMac, actualMac)) {
-      throw SSHPacketError(
-        'MAC mismatch, expected: $expectedMac, actual: $actualMac',
-      );
+      // No MAC bytes: the expected one is a MAC of attacker-chosen data under
+      // the session key, and this text reaches logs and exception messages.
+      throw SSHPacketError('MAC mismatch');
     }
   }
 
