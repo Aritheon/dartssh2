@@ -138,6 +138,23 @@ void main() {
     expect(zeros / padding.length, lessThan(0.05));
   });
 
+  test('FT7b a wrong-size MAC is a packet error with no MAC bytes', () {
+    final transport = SSHTransport(_CaptureSSHSocket());
+    _set(transport, '_remoteMac', SSHMacType.hmacSha256Etm.createMac(_macKey));
+    final shortMac = _bytes(31, 7);
+    // ArgumentError.value(actualMac, ...) carried the bytes as invalidValue,
+    // and an ArgumentError escapes the socket listener.
+    expect(
+      () => reflect(transport).invoke(
+          MirrorSystem.getSymbol('_verifyPacketMac', _transportLibrary),
+          [Uint8List(16), shortMac],
+          {#isEncrypted: true}),
+      throwsA(isA<SSHPacketError>()
+          .having((e) => e.message, 'message', 'Invalid MAC size')),
+    );
+    transport.close();
+  });
+
   test('FT7 MAC-mismatch error carries no MAC bytes', () async {
     final senderSocket = _CaptureSSHSocket();
     final sender = _etmSender(senderSocket);

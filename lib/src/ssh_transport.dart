@@ -794,7 +794,9 @@ class SSHTransport {
       {bool isEncrypted = false}) {
     final macSize = _remoteMac!.macSize;
     if (actualMac.length != macSize) {
-      throw ArgumentError.value(actualMac, 'mac', 'Invalid MAC size');
+      // Fixed text: no MAC bytes (ArgumentError.value carried them as
+      // invalidValue), and an SSHError so the transport closes with it.
+      throw SSHPacketError('Invalid MAC size');
     }
 
     final macType = isClient ? _serverMacType! : _clientMacType!;
