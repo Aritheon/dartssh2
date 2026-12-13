@@ -564,8 +564,14 @@ void main() {
       final transport = SSHTransport(_CaptureSSHSocket());
       setPrivate(transport, '_clientCipherType', SSHCipherType.aes128ctr);
       setPrivate(transport, '_serverCipherType', SSHCipherType.aes128ctr);
-      reflect(transport).invoke(privateSymbol('_applyLocalKeys'), []);
-      reflect(transport).invoke(privateSymbol('_applyRemoteKeys'), []);
+      // No native direction derived: native mode fails closed (review I1)
+      // and still never falls back to building Dart keys.
+      for (final apply in ['_applyLocalKeys', '_applyRemoteKeys']) {
+        expect(
+          () => reflect(transport).invoke(privateSymbol(apply), []),
+          throwsA(isA<SSHStateError>()),
+        );
+      }
       for (final f in [
         '_encryptCipher',
         '_decryptCipher',

@@ -12,9 +12,13 @@ import 'package:dartssh2/src/utils/stream.dart';
 
 /// Handler of channel requests. Return true if the request was handled, false
 /// if the request was not recognized or could not be handled.
-typedef SSHChannelRequestHandler = bool Function(
-  SSH_Message_Channel_Request request,
-);
+typedef SSHChannelRequestHandler =
+    bool Function(SSH_Message_Channel_Request request);
+
+/// The largest CHANNEL_DATA chunk sent: helix_ssh_crypto seals at most
+/// HSC_SEND_PACKET_MAX (262144) packet_len; 64 bytes covers the message
+/// header, padding and packet framing. Kept literal: this file is web-safe.
+const _maxSendChunk = 262144 - 64;
 
 class SSHChannelController {
   final int localId;
@@ -37,10 +41,10 @@ class SSHChannelController {
     required this.localInitialWindowSize,
     required this.remoteId,
     required this.remoteInitialWindowSize,
-    required this.remoteMaximumPacketSize,
+    required int remoteMaximumPacketSize,
     required this.sendMessage,
     this.printDebug,
-  }) {
+  }) : remoteMaximumPacketSize = min(remoteMaximumPacketSize, _maxSendChunk) {
     if (remoteInitialWindowSize > 0) {
       _uploadLoop.activate();
     }

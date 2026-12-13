@@ -199,6 +199,73 @@ void main() {
         );
       });
     }
+    test('DH f = -2 (negative mpint)', () async {
+      final peer = OraclePeer(
+        kex: SSHKexType.dh14Sha256,
+        hostkey: SSHHostkeyType.ed25519,
+        overrideF: BigInt.from(-2),
+      );
+      expect(await _failure(peer), isA<SSHHandshakeError>());
+      expect(SshNativeCrypto.debugLiveHandles, handlesAtStart);
+    });
+  });
+
+  // The rx direction switches when THEIR NEWKEYS is handled, never at ours:
+  // at that moment our NEWKEYS is out (tx live, nothing pending) while the
+  // old rx (none on the first kex) is still live and the new one pending.
+  test('rx flips at their NEWKEYS, first kex and rekey', () async {
+    final peer = OraclePeer(
+      kex: SSHKexType.x25519,
+      hostkey: SSHHostkeyType.ed25519,
+    );
+    final atTheirs = <List<NativeDir?>>[];
+    final ready = Completer<void>();
+    late final SSHTransport client;
+    NativeDir? f(String name) => transportField<NativeDir?>(client, name);
+    client = SSHTransport(
+      peer.clientSocket,
+      algorithms: const SSHAlgorithms(
+        kex: [SSHKexType.x25519],
+        hostkey: [SSHHostkeyType.ed25519],
+      ),
+      onReady: ready.complete,
+      printDebug: (m) {
+        if (m != 'SSHTransport._handleMessageNewKeys') return;
+        atTheirs.add([
+          f('_liveRx'),
+          f('_pendingRx'),
+          f('_liveTx'),
+          f('_pendingTx'),
+        ]);
+      },
+    );
+    await ready.future;
+    await pumpEventQueue();
+
+    var [liveRx, pendingRx, liveTx, pendingTx] = atTheirs.single;
+    expect(liveTx, isNotNull, reason: 'our NEWKEYS is out');
+    expect(pendingTx, isNull);
+    expect(liveRx, isNull, reason: 'no rx before the first NEWKEYS');
+    expect(pendingRx, isNotNull);
+    expect(f('_liveRx'), same(pendingRx));
+    expect(f('_pendingRx'), isNull);
+
+    final oldRx = f('_liveRx');
+    client.rekey();
+    final watch = Stopwatch()..start();
+    while (atTheirs.length < 2 || f('_pendingRx') != null) {
+      if (watch.elapsed > const Duration(seconds: 30)) fail('no rekey');
+      await Future<void>.delayed(Duration.zero);
+    }
+    [liveRx, pendingRx, liveTx, pendingTx] = atTheirs[1];
+    expect(liveTx, isNotNull);
+    expect(pendingTx, isNull);
+    expect(liveRx, same(oldRx), reason: 'old rx still live');
+    expect(pendingRx, allOf(isNotNull, isNot(same(oldRx))));
+    expect(f('_liveRx'), same(pendingRx));
+    client.close();
+    peer.server.close();
+    expect(SshNativeCrypto.debugLiveHandles, handlesAtStart);
   });
 
   test('a flipped host-signature byte fails host-key verification', () async {

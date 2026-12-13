@@ -340,16 +340,38 @@ class SSHTransport {
       throw SSHStateError('Transport is closed');
     }
 
-    if (_kexInProgress && !_shouldBypassRekeyBuffer(data)) {
+    // Native keys derived but our NEWKEYS not yet sent (host-key prompt
+    // open): hold everything but kex messages, as during a rekey.
+    if ((_kexInProgress || _pendingTx != null) &&
+        !_shouldBypassRekeyBuffer(data)) {
       _rekeyPendingPackets.add(Uint8List.fromList(data));
       return;
     }
 
     final tx = _liveTx;
     if (tx != null) {
-      socket.sink.add(tx.seal(_localPacketSN.value, data));
+      final Uint8List packet;
+      try {
+        packet = tx.seal(_localPacketSN.value, data);
+      } catch (e, stackTrace) {
+        // CONTRACT §4: a native failure closes the connection.
+        closeWithError(
+          e is SSHError ? e : SSHStateError('Native crypto failure'),
+          stackTrace,
+        );
+        rethrow;
+      }
+      socket.sink.add(packet);
       _localPacketSN.increase();
       return;
+    }
+
+    // Native mode never falls back to the Dart (cleartext) branch once a kex
+    // has run: only kex messages precede our first NEWKEYS.
+    if (!_dartCrypto && _sessionId != null && _pendingTx == null) {
+      final error = SSHStateError('No native send keys');
+      closeWithError(error);
+      throw error;
     }
 
     // Check if encryption is enabled and if we have MAC types initialized
@@ -966,9 +988,13 @@ class SSHTransport {
   /// Derives and applies the encryption and MAC keys for local-to-remote communication.
   void _applyLocalKeys() {
     if (!_dartCrypto) {
+      final tx =
+          _pendingTx ?? (throw SSHStateError('NEWKEYS without derived keys'));
       _liveTx?.free();
-      _liveTx = _pendingTx;
+      _liveTx = tx;
       _pendingTx = null;
+      // Their NEWKEYS came first (host-key prompt): send what was held.
+      if (!_kexInProgress) _flushRekeyPending();
       return;
     }
     final cipherType = isClient ? _clientCipherType : _serverCipherType;
@@ -1010,8 +1036,9 @@ class SSHTransport {
   /// Derives and applies the decryption and MAC keys for remote-to-local communication.
   void _applyRemoteKeys() {
     if (!_dartCrypto) {
+      final rx = _pendingRx ?? (throw SSHStateError('Unexpected NEWKEYS'));
       _liveRx?.free();
-      _liveRx = _pendingRx;
+      _liveRx = rx;
       _pendingRx = null;
       return;
     }
@@ -1453,6 +1480,16 @@ class SSHTransport {
     if (kexType == SSHKexType.dh14Sha256) {
       final message = SSH_Message_KexDH_Reply.decode(payload);
       printTrace?.call('<- $socket: $message');
+      // readMpint ignores the sign bit, so a negative (or zero) f would be
+      // reinterpreted as unsigned; reject it from the wire bytes instead.
+      final fWire =
+          (SSHMessageReader(payload)
+                ..readUint8()
+                ..readString())
+              .readString();
+      if (fWire.isEmpty || fWire[0] & 0x80 != 0) {
+        throw SSHHandshakeError('Invalid server key exchange value');
+      }
       hostkey = message.hostPublicKey;
       signature = message.signature;
       clientPub = encodeBigInt(decodeBigIntWithSign(1, kex.clientPublic));
@@ -1578,12 +1615,15 @@ class SSHTransport {
     _sentKexInit = false;
     _kex = null;
 
-    // Flush any pending packets
+    _flushRekeyPending();
+  }
+
+  /// Sends the packets held during a key exchange (sendPacket re-queues any
+  /// that still cannot go out).
+  void _flushRekeyPending() {
     final pending = List<Uint8List>.from(_rekeyPendingPackets);
     _rekeyPendingPackets.clear();
-    for (final packet in pending) {
-      sendPacket(packet);
-    }
+    pending.forEach(sendPacket);
   }
 
   /// Initiates a client-side re-key operation. This can be called

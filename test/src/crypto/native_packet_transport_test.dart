@@ -1,13 +1,17 @@
 // Native packet engine (Task 3): a native client transport against the
 // Dart oracle server over every cipher x MAC pair.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:mirrors';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dartssh2/src/crypto/hsc_ffi.dart' show hscSendPacketMax;
 import 'package:dartssh2/src/crypto/ssh_native_crypto.dart';
+import 'package:dartssh2/src/message/msg_channel.dart';
+import 'package:dartssh2/src/ssh_channel.dart';
 import 'package:dartssh2/src/ssh_packet.dart';
 import 'package:dartssh2/src/utils/cipher_ext.dart';
 import 'package:pointycastle/export.dart' show BlockCipher;
@@ -65,6 +69,15 @@ class _Link {
   void close() {
     client.close();
     server.close();
+  }
+}
+
+/// Polls [ok] until true (60 s cap).
+Future<void> _poll(bool Function() ok) async {
+  final watch = Stopwatch()..start();
+  while (!ok()) {
+    if (watch.elapsed > const Duration(seconds: 60)) fail('timed out');
+    await Future<void>.delayed(Duration.zero);
   }
 }
 
@@ -309,6 +322,175 @@ void main() {
       link.server.close();
     },
   );
+
+  // I1: in native mode a NEWKEYS with no derived direction must close the
+  // connection; it must never drop either direction to cleartext.
+  group('NEWKEYS without a derived direction', () {
+    test(
+      'injected before any kex reply: SSHStateError, nothing sent after',
+      () async {
+        final (c, s) = PipeSocket.pair();
+        final client = SSHTransport(
+          c,
+          algorithms: const SSHAlgorithms(
+            kex: [SSHKexType.x25519],
+            hostkey: [SSHHostkeyType.ed25519],
+          ),
+        );
+        await pumpEventQueue();
+        final sent = c.written.length;
+        s.sink.add(utf8.encode('SSH-2.0-OpenSSH_9.9\r\n'));
+        // NEWKEYS in the clear: packet_len 12, padding 10, payload [21].
+        s.sink.add([0, 0, 0, 12, 10, 21, ...List.filled(10, 0)]);
+        await expectLater(
+          client.done.timeout(const Duration(seconds: 5)),
+          throwsA(isA<SSHStateError>()),
+        );
+        await pumpEventQueue();
+        expect(c.written, hasLength(sent));
+        expect(SshNativeCrypto.debugLiveHandles, liveAtStart);
+      },
+    );
+
+    test(
+      'a second NEWKEYS after onReady: SSHStateError, nothing sent after',
+      () async {
+        final link = _Link(SSHCipherType.aes128ctr, SSHMacType.hmacSha256Etm);
+        await link.ready;
+        await _exchange(link, Random(8), [1]);
+        final sent = link.peer.clientSocket.written.length;
+        link.server.sendPacket(Uint8List.fromList([21]));
+        await expectLater(
+          link.client.done.timeout(const Duration(seconds: 5)),
+          throwsA(isA<SSHStateError>()),
+        );
+        await pumpEventQueue();
+        expect(link.peer.clientSocket.written, hasLength(sent));
+        link.server.close();
+        expect(SshNativeCrypto.debugLiveHandles, liveAtStart);
+      },
+    );
+
+    test(
+      'our NEWKEYS with no pending tx: SSHStateError, live tx kept',
+      () async {
+        final link = _Link(SSHCipherType.aes128ctr, SSHMacType.hmacSha256);
+        await link.ready;
+        final tx = transportField<NativeDir?>(link.client, '_liveTx');
+        expect(tx, isNotNull);
+        expect(
+          () => reflect(
+            link.client,
+          ).invoke(MirrorSystem.getSymbol('_applyLocalKeys', _lib), []),
+          throwsA(isA<SSHStateError>()),
+        );
+        expect(transportField<NativeDir?>(link.client, '_liveTx'), same(tx));
+        link.close();
+      },
+    );
+
+    test(
+      'host-key prompt pending: packets queue, then go out encrypted',
+      () async {
+        final toServer = <Uint8List>[];
+        final peer = OraclePeer(
+          kex: SSHKexType.x25519,
+          hostkey: SSHHostkeyType.ed25519,
+          onPacket: (p) => toServer.add(Uint8List.fromList(p)),
+        );
+        final prompt = Completer<bool>();
+        final client = SSHTransport(
+          peer.clientSocket,
+          algorithms: const SSHAlgorithms(
+            kex: [SSHKexType.x25519],
+            hostkey: [SSHHostkeyType.ed25519],
+          ),
+          onVerifyHostKey: (_, _) => prompt.future,
+        );
+        // The server's NEWKEYS is handled while our prompt is still open.
+        await _poll(
+          () => transportField<NativeDir?>(client, '_liveRx') != null,
+        );
+        final payload = _payload(Random(9), 50);
+        final before = peer.clientSocket.written.length;
+        client.sendPacket(payload);
+        await pumpEventQueue();
+        expect(peer.clientSocket.written, hasLength(before));
+        prompt.complete(true);
+        await _poll(() => toServer.isNotEmpty);
+        expect(toServer.single, payload);
+        client.close();
+        peer.server.close();
+        expect(SshNativeCrypto.debugLiveHandles, liveAtStart);
+      },
+    );
+  });
+
+  // I2: a native seal failure closes the transport; the channel never builds
+  // a packet larger than HSC_SEND_PACKET_MAX allows.
+  group('send-side failures', () {
+    test('seal on a freed tx: throws and closes with SSHStateError', () async {
+      final link = _Link(SSHCipherType.aes128ctr, SSHMacType.hmacSha256Etm);
+      await link.ready;
+      transportField<NativeDir>(link.client, '_liveTx').free();
+      expect(
+        () => link.client.sendPacket(_payload(Random(10), 10)),
+        throwsA(isA<SSHStateError>()),
+      );
+      await expectLater(
+        link.client.done.timeout(const Duration(seconds: 5)),
+        throwsA(isA<SSHStateError>()),
+      );
+      link.server.close();
+      expect(SshNativeCrypto.debugLiveHandles, liveAtStart);
+    });
+
+    test(
+      'payload over the send cap: SSHPacketError, transport closed',
+      () async {
+        final link = _Link(SSHCipherType.aes128ctr, SSHMacType.hmacSha256);
+        await link.ready;
+        expect(
+          () => link.client.sendPacket(Uint8List(hscSendPacketMax)),
+          throwsA(_packetError('Packet too large')),
+        );
+        await expectLater(
+          link.client.done.timeout(const Duration(seconds: 5)),
+          throwsA(_packetError('Packet too large')),
+        );
+        link.server.close();
+        expect(SshNativeCrypto.debugLiveHandles, liveAtStart);
+      },
+    );
+
+    for (final mac in [SSHMacType.hmacSha512, SSHMacType.hmacSha512Etm]) {
+      test('a 1 MiB-max-packet channel uploads 1 MiB (${mac.name})', () async {
+        final link = _Link(SSHCipherType.aes256ctr, mac);
+        await link.ready;
+        final tx = transportField<NativeDir>(link.client, '_liveTx');
+        // Sealed out of band on a copy of the live tx's sequence space; the
+        // link is not used afterwards.
+        var seq = 0, uploaded = 0;
+        final controller = SSHChannelController(
+          localId: 0,
+          localMaximumPacketSize: 32768,
+          localInitialWindowSize: 1 << 21,
+          remoteId: 0,
+          remoteInitialWindowSize: 4 << 20,
+          remoteMaximumPacketSize: 1 << 20,
+          sendMessage: (m) {
+            final sealed = tx.seal(seq++, m.encode());
+            expect(sealed.length, lessThanOrEqualTo(4 + hscSendPacketMax + 64));
+            uploaded += (m as SSH_Message_Channel_Data).data.length;
+          },
+        );
+        controller.channel.sink.add(SSHChannelData(Uint8List(1 << 20)));
+        await _poll(() => uploaded == 1 << 20);
+        expect(seq, greaterThan(1));
+        link.close();
+      });
+    }
+  });
 
   test('loopback handshake + 10 packets each way inside Isolate.run', () async {
     final [toServer, atServer, toClient, atClient] = await Isolate.run(

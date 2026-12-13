@@ -122,6 +122,10 @@ class OraclePeer {
   final Uint8List Function(Uint8List serverPublic)? mutateServerPublic;
   final bool corruptSignature;
 
+  /// DH only: the f to put on the wire instead of the real one (negative
+  /// values, which [mutateServerPublic]'s unsigned bytes cannot express).
+  final BigInt? overrideF;
+
   late final PipeSocket clientSocket;
   late final PipeSocket serverSocket;
   late final SSHTransport server;
@@ -140,6 +144,7 @@ class OraclePeer {
     SSHMacType mac = SSHMacType.hmacSha256,
     this.mutateServerPublic,
     this.corruptSignature = false,
+    this.overrideF,
     void Function(Uint8List payload)? onPacket,
   }) : _hostKey = fixtureHostKey(hostkey) {
     final (c, s) = PipeSocket.pair();
@@ -198,7 +203,9 @@ class OraclePeer {
     final w = SSHMessageWriter()
       ..writeUint8(31)
       ..writeString(hostBlob);
-    dh ? w.writeMpint(decodeBigIntWithSign(1, sent)) : w.writeString(sent);
+    dh
+        ? w.writeMpint(overrideF ?? decodeBigIntWithSign(1, sent))
+        : w.writeString(sent);
     final reply = (w..writeString(sig)).takeBytes();
 
     serverExchangeHash = h;

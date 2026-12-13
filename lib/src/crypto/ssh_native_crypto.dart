@@ -214,11 +214,20 @@ class NativeDir implements Finalizable {
       ? throw SSHStateError('Native packet direction used after free')
       : _ptr;
 
+  /// The largest payload [seal] always takes: packet_len = 1 + payload +
+  /// padding (at most 19 at block 16) stays <= HSC_SEND_PACKET_MAX.
+  static const maxSealPayload = hscSendPacketMax - 20;
+
   /// The whole wire packet for [payload]: one leaf call, no copies.
   Uint8List seal(int seq, Uint8List payload) {
     final d = handle;
     final n = hscDirSealedLen(d, payload.length);
-    if (n == 0) throw StateError('Packet too large');
+    if (n == 0) {
+      // 0 is both "over HSC_SEND_PACKET_MAX" and "poisoned".
+      throw payload.length > maxSealPayload
+          ? SSHPacketError('Packet too large')
+          : SSHStateError('Native crypto failure');
+    }
     final out = Uint8List(n), len = Uint64List(1);
     checkHsc(
       hscDirSeal(
