@@ -12,9 +12,8 @@ use crate::init;
 pub struct HscKex {
     _private: (),
 }
-pub struct HscDir {
-    _private: (),
-}
+/// `hsc_dir`.
+pub type HscDir = Handle<crate::packet::Dir>;
 pub struct HscKey {
     _private: (),
 }
@@ -180,48 +179,88 @@ pub extern "C" fn hsc_kex_derive(
 pub extern "C" fn hsc_kex_free(_k: *mut HscKex) {}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hsc_dir_sealed_len(_d: *const HscDir, _payload_len: usize) -> usize {
-    0
+pub extern "C" fn hsc_dir_sealed_len(d: *const HscDir, payload_len: usize) -> usize {
+    boundary(|| {
+        // SAFETY: NULL or a live handle from hsc_kex_derive (header contract).
+        let h = unsafe { d.as_ref() }.ok_or(Error::Arg)?;
+        h.get()?.sealed_len(payload_len).ok_or(Error::Arg)
+    })
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_dir_seal(
-    _d: *mut HscDir,
-    _seq: u32,
-    _payload: *const u8,
-    _len: usize,
-    _out: *mut u8,
-    _cap: usize,
-    _out_len: *mut usize,
+    d: *mut HscDir,
+    seq: u32,
+    payload: *const u8,
+    len: usize,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
 ) -> i32 {
-    HSC_ERR_ARG
+    code(boundary(|| {
+        if out_len.is_null() {
+            return Err(Error::Arg);
+        }
+        disjoint(payload, len, out, cap)?;
+        // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
+        let (h, p, o) = unsafe { (handle(d)?, input(payload, len)?, output(out, cap)?) };
+        let n = h.call(|dir| dir.seal(seq, p, o))?;
+        // SAFETY: checked non-null above.
+        unsafe { put(out_len, n) }
+    }))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_dir_open_len(
-    _d: *mut HscDir,
-    _head: *const u8,
-    _len: usize,
-    _packet_len: *mut u32,
+    d: *mut HscDir,
+    head: *const u8,
+    len: usize,
+    packet_len: *mut u32,
 ) -> i32 {
-    HSC_ERR_ARG
+    code(boundary(|| {
+        if packet_len.is_null() {
+            return Err(Error::Arg);
+        }
+        // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
+        let (h, head) = unsafe { (handle(d)?, input(head, len)?) };
+        let n = h.call(|dir| dir.open_len(head))?;
+        // SAFETY: checked non-null above.
+        unsafe { put(packet_len, n) }
+    }))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_dir_open(
-    _d: *mut HscDir,
-    _seq: u32,
-    _wire: *const u8,
-    _len: usize,
-    _payload: *mut u8,
-    _cap: usize,
-    _payload_len: *mut usize,
+    d: *mut HscDir,
+    seq: u32,
+    wire: *const u8,
+    len: usize,
+    payload: *mut u8,
+    cap: usize,
+    payload_len: *mut usize,
 ) -> i32 {
-    HSC_ERR_ARG
+    code(boundary(|| {
+        if payload_len.is_null() {
+            return Err(Error::Arg);
+        }
+        disjoint(wire, len, payload, cap)?;
+        // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
+        let (h, w, o) = unsafe { (handle(d)?, input(wire, len)?, output(payload, cap)?) };
+        let n = h.call(|dir| dir.open(seq, w, o))?;
+        // SAFETY: checked non-null above.
+        unsafe { put(payload_len, n) }
+    }))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hsc_dir_free(_d: *mut HscDir) {}
+pub extern "C" fn hsc_dir_free(d: *mut HscDir) {
+    let _ = boundary(|| {
+        // SAFETY: NULL or a handle from hsc_kex_derive, freed once (header contract).
+        unsafe { free(d) };
+        Ok(())
+    });
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_verify(
@@ -283,6 +322,13 @@ pub extern "C" fn hsc_test_kex_new_with_keys(
 
 #[cfg(feature = "test-vectors")]
 #[unsafe(no_mangle)]
-pub extern "C" fn hsc_test_dir_set_padding(_d: *mut HscDir, _byte: u8) -> i32 {
-    HSC_ERR_ARG
+pub extern "C" fn hsc_test_dir_set_padding(d: *mut HscDir, byte: u8) -> i32 {
+    code(boundary(|| {
+        // SAFETY: NULL or a live handle (header contract).
+        let h = unsafe { handle(d)? };
+        h.call(|dir| {
+            dir.set_fixed_padding(byte);
+            Ok(())
+        })
+    }))
 }
