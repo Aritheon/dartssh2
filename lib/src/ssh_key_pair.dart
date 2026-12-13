@@ -21,7 +21,11 @@ import 'package:meta/meta.dart';
 import 'package:pointycastle/export.dart';
 
 /// `-DDARTSSH2_DART_CRYPTO=true`: sign with today's Dart code (test oracle).
+/// Each site reads `_dartCrypto && _oracleOn()`: the const keeps the Dart
+/// signer tree-shaken without the define, and the guard throws a StateError
+/// with it when asserts are off (AOT), instead of signing in Dart.
 const _dartCrypto = bool.fromEnvironment('DARTSSH2_DART_CRYPTO');
+bool _oracleOn() => dartCryptoOracleGuard('-DDARTSSH2_DART_CRYPTO=true');
 
 abstract class SSHKeyPair {
   static List<SSHKeyPair> fromPem(String pemText, [String? passphrase]) {
@@ -355,7 +359,7 @@ class OpenSSHRsaKeyPair with OpenSSHKeyPair {
   }
 
   @override
-  SSHRsaSignature sign(Uint8List data) => _dartCrypto
+  SSHRsaSignature sign(Uint8List data) => _dartCrypto && _oracleOn()
       ? dartSign(data)
       : SSHRsaSignature(
           type,
@@ -420,7 +424,7 @@ class OpenSSHEd25519KeyPair with OpenSSHKeyPair {
   }
 
   @override
-  SSHEd25519Signature sign(Uint8List data) => _dartCrypto
+  SSHEd25519Signature sign(Uint8List data) => _dartCrypto && _oracleOn()
       ? dartSign(data)
       : SSHEd25519Signature(
           nativeSign(
@@ -482,7 +486,7 @@ class OpenSSHEcdsaKeyPair with OpenSSHKeyPair {
 
   @override
   SSHEcdsaSignature sign(Uint8List data) {
-    if (_dartCrypto) return dartSign(data);
+    if (_dartCrypto && _oracleOn()) return dartSign(data);
     final (alg, field) = switch (curveId) {
       'nistp256' => (hscSigEcdsaP256, 32),
       'nistp384' => (hscSigEcdsaP384, 48),
@@ -735,7 +739,7 @@ class RsaPrivateKey implements SSHKeyPair {
   }
 
   @override
-  SSHRsaSignature sign(Uint8List data) => _dartCrypto
+  SSHRsaSignature sign(Uint8List data) => _dartCrypto && _oracleOn()
       ? dartSign(data)
       : SSHRsaSignature(
           type,

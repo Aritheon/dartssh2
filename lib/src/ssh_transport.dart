@@ -158,14 +158,14 @@ class SSHTransport {
     SSHAlgorithms algorithms,
   ) {
     try {
-      if (debugDartCrypto) {
-        var assertsOn = false;
-        assert(assertsOn = true);
-        if (!assertsOn) {
-          throw StateError('debugDartCrypto is test-only (asserts are off)');
-        }
+      // Either switch: test-only. With asserts off (AOT, product) refuse,
+      // never a silent Dart (or native) transport.
+      if (_oracle || debugDartCrypto) {
+        dartCryptoOracleGuard(
+          _oracle ? '-DDARTSSH2_DART_CRYPTO=true' : 'debugDartCrypto',
+        );
+        return algorithms;
       }
-      if (_oracle || debugDartCrypto) return algorithms;
       if (isServer) {
         throw UnsupportedError('server mode is test-only (Dart crypto oracle)');
       }

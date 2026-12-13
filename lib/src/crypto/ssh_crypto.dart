@@ -13,6 +13,19 @@ const hscSigEcdsaP384 = 3;
 const hscSigEcdsaP521 = 4;
 const hscSigRsaSha256 = 5;
 
+/// The Dart crypto oracle ([what] names the switch that asked for it) is
+/// test-only: returns true when asserts are on, throws [StateError] when they
+/// are off (every AOT/product build), so a stray define or flag can never
+/// silently downgrade a release build to the non-constant-time Dart code.
+bool dartCryptoOracleGuard(String what) {
+  var assertsOn = false;
+  assert(assertsOn = true);
+  if (!assertsOn || const bool.fromEnvironment('dart.vm.product')) {
+    throw StateError('$what is test-only (asserts are off)');
+  }
+  return true;
+}
+
 /// Maps a helix_ssh_crypto result code to the fork's errors (CONTRACT.md §4).
 /// No error text carries key, MAC or packet bytes.
 void checkHsc(int code) {

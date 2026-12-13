@@ -1,5 +1,7 @@
 // Built AOT by aot_fail_closed_test.dart; prints one line per check.
+// args[0], optional: an OpenSSH private key file for the signing check.
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -24,11 +26,9 @@ class _NullSocket implements SSHSocket {
   }
 }
 
-void main() {
-  var ready = false;
+void main(List<String> args) {
   try {
     SshNativeCrypto.ensureReady();
-    ready = true;
     print('ready');
   } catch (e) {
     print('unavailable ${e.runtimeType}');
@@ -43,12 +43,27 @@ void main() {
 
   print('define=${const bool.fromEnvironment('DARTSSH2_DART_CRYPTO')}');
 
-  if (!ready) {
+  try {
+    SSHTransport(_NullSocket()).close();
+    print('transport-ACCEPTED');
+  } catch (e) {
+    print('transport ${e.runtimeType}');
+  }
+
+  try {
+    SSHTransport(_NullSocket(), isServer: true).close();
+    print('server-ACCEPTED');
+  } catch (e) {
+    print('server ${e.runtimeType}');
+  }
+
+  if (args.isNotEmpty) {
+    final key = SSHKeyPair.fromPem(File(args[0]).readAsStringSync()).single;
     try {
-      SSHTransport(_NullSocket()).close();
-      print('transport-ACCEPTED');
+      key.sign(Uint8List(32));
+      print('sign-ACCEPTED');
     } catch (e) {
-      print('transport ${e.runtimeType}');
+      print('sign ${e.runtimeType}');
     }
   }
 }
