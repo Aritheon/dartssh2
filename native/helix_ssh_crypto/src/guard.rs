@@ -13,7 +13,10 @@ pub struct Handle<T> {
 
 impl<T> Handle<T> {
     pub fn new(inner: T) -> Self {
-        Handle { poisoned: false, inner }
+        Handle {
+            poisoned: false,
+            inner,
+        }
     }
 
     pub fn is_poisoned(&self) -> bool {
@@ -22,7 +25,11 @@ impl<T> Handle<T> {
 
     /// Read-only access for calls that cannot fail half-way (e.g. `sealed_len`).
     pub fn get(&self) -> Result<&T, Error> {
-        if self.poisoned { Err(Error::Poisoned) } else { Ok(&self.inner) }
+        if self.poisoned {
+            Err(Error::Poisoned)
+        } else {
+            Ok(&self.inner)
+        }
     }
 
     /// Runs `f` on the inner value; a panic inside poisons the handle and returns `Internal`.

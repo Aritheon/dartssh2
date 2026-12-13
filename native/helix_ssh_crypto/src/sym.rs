@@ -21,13 +21,16 @@ impl Ctr {
             _ => return Err(Error::Arg),
         };
         let unbound = UnboundCipherKey::new(alg, key)?;
-        Ok(Ctr { key: EncryptingKey::ctr(unbound)? })
+        Ok(Ctr {
+            key: EncryptingKey::ctr(unbound)?,
+        })
     }
 
     /// XORs the keystream that starts at `counter` into `buf`, in place.
     pub fn apply(&self, counter: u128, buf: &mut [u8]) -> Result<(), Error> {
         let iv = FixedLength::from(counter.to_be_bytes());
-        self.key.less_safe_encrypt(buf, EncryptionContext::Iv128(iv))?;
+        self.key
+            .less_safe_encrypt(buf, EncryptionContext::Iv128(iv))?;
         Ok(())
     }
 }

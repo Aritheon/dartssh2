@@ -7,11 +7,9 @@ use crate::error::{Error, code};
 use crate::guard::{Handle, boundary};
 use crate::init;
 
-
 /// Opaque handle types of the header (`hsc_kex`, `hsc_dir`, `hsc_key`).
-pub struct HscKex {
-    _private: (),
-}
+/// `hsc_kex`.
+pub type HscKex = Handle<crate::kex::Kex>;
 /// `hsc_dir`.
 pub type HscDir = Handle<crate::packet::Dir>;
 pub struct HscKey {
@@ -40,7 +38,6 @@ pub const EXPORTS: &[&str] = &[
 /// Test-only symbols (Cargo feature `test-vectors`); the header declares them under
 /// `#ifdef HSC_TEST_VECTORS`. Listed here unconditionally so the header test sees them.
 pub const TEST_EXPORTS: &[&str] = &["hsc_test_kex_new_with_keys", "hsc_test_dir_set_padding"];
-
 
 /// Borrow an input buffer. NULL is allowed only with length 0.
 ///
@@ -75,7 +72,8 @@ unsafe fn output<'a>(p: *mut u8, cap: usize) -> Result<&'a mut [u8], Error> {
 /// Input and output buffers must not overlap (Rust aliasing rules); overlap is a caller bug.
 fn disjoint(a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> Result<(), Error> {
     let (a0, b0) = (a as usize, b as usize);
-    if a_len == 0 || b_len == 0 || a0.saturating_add(a_len) <= b0 || b0.saturating_add(b_len) <= a0 {
+    if a_len == 0 || b_len == 0 || a0.saturating_add(a_len) <= b0 || b0.saturating_add(b_len) <= a0
+    {
         Ok(())
     } else {
         Err(Error::Arg)
@@ -131,52 +129,121 @@ pub extern "C" fn hsc_abi_version() -> u32 {
 }
 
 #[unsafe(no_mangle)]
+fn kex_out(
+    made: Result<(crate::kex::Kex, Vec<u8>), Error>,
+    out: *mut *mut HscKex,
+    client_pub: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> Result<(), Error> {
+    if out.is_null() || len.is_null() {
+        return Err(Error::Arg);
+    }
+    // SAFETY: checked by `output`; contract: `cap` writable bytes.
+    let buf = unsafe { output(client_pub, cap)? };
+    let (kex, public) = made?;
+    buf.get_mut(..public.len())
+        .ok_or(Error::Arg)?
+        .copy_from_slice(&public);
+    // SAFETY: both checked non-null above.
+    unsafe {
+        put(len, public.len())?;
+        put(out, into_raw(Handle::new(kex)))
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn hsc_kex_new(
-    _alg: u32,
-    _out: *mut *mut HscKex,
-    _client_pub: *mut u8,
-    _cap: usize,
-    _len: *mut usize,
+    alg: u32,
+    out: *mut *mut HscKex,
+    client_pub: *mut u8,
+    cap: usize,
+    len: *mut usize,
 ) -> i32 {
     code(boundary(|| {
         init::ready()?;
-        Err(Error::Arg) // implemented in a later task
+        if out.is_null() || len.is_null() || (client_pub.is_null() && cap != 0) {
+            return Err(Error::Arg);
+        }
+        kex_out(crate::kex::Kex::new(alg), out, client_pub, cap, len)
     }))
 }
 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn hsc_kex_finish(
-    _k: *mut HscKex,
-    _server_pub: *const u8,
-    _len: usize,
-    _h_prefix: *const u8,
-    _prefix_len: usize,
-    _h_out: *mut u8,
-    _cap: usize,
-    _h_len: *mut usize,
+    k: *mut HscKex,
+    server_pub: *const u8,
+    len: usize,
+    h_prefix: *const u8,
+    prefix_len: usize,
+    h_out: *mut u8,
+    cap: usize,
+    h_len: *mut usize,
 ) -> i32 {
-    HSC_ERR_ARG
+    code(boundary(|| {
+        if h_len.is_null() {
+            return Err(Error::Arg);
+        }
+        disjoint(server_pub, len, h_out, cap)?;
+        disjoint(h_prefix, prefix_len, h_out, cap)?;
+        // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
+        let (h, sp, pre, out) = unsafe {
+            (
+                handle(k)?,
+                input(server_pub, len)?,
+                input(h_prefix, prefix_len)?,
+                output(h_out, cap)?,
+            )
+        };
+        if cap < HSC_HASH_MAX {
+            return Err(Error::Arg);
+        }
+        let hash = h.call(|kex| kex.finish(sp, pre))?;
+        out.get_mut(..hash.len())
+            .ok_or(Error::Arg)?
+            .copy_from_slice(&hash);
+        // SAFETY: checked non-null above.
+        unsafe { put(h_len, hash.len()) }
+    }))
 }
 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn hsc_kex_derive(
-    _k: *mut HscKex,
-    _session_id: *const u8,
-    _sid_len: usize,
-    _c2s_cipher: u32,
-    _c2s_mac: u32,
-    _s2c_cipher: u32,
-    _s2c_mac: u32,
-    _tx: *mut *mut HscDir,
-    _rx: *mut *mut HscDir,
+    k: *mut HscKex,
+    session_id: *const u8,
+    sid_len: usize,
+    c2s_cipher: u32,
+    c2s_mac: u32,
+    s2c_cipher: u32,
+    s2c_mac: u32,
+    tx: *mut *mut HscDir,
+    rx: *mut *mut HscDir,
 ) -> i32 {
-    HSC_ERR_ARG
+    code(boundary(|| {
+        if tx.is_null() || rx.is_null() {
+            return Err(Error::Arg);
+        }
+        // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
+        let (h, sid) = unsafe { (handle(k)?, input(session_id, sid_len)?) };
+        let (t, r) = h.call(|kex| kex.derive(sid, (c2s_cipher, c2s_mac), (s2c_cipher, s2c_mac)))?;
+        // SAFETY: both checked non-null above.
+        unsafe {
+            put(tx, into_raw(Handle::new(t)))?;
+            put(rx, into_raw(Handle::new(r)))
+        }
+    }))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hsc_kex_free(_k: *mut HscKex) {}
+pub extern "C" fn hsc_kex_free(k: *mut HscKex) {
+    let _ = boundary(|| {
+        // SAFETY: NULL or a handle from hsc_kex_new, freed once (header contract).
+        unsafe { free(k) };
+        Ok(())
+    });
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_dir_sealed_len(d: *const HscDir, payload_len: usize) -> usize {
@@ -309,15 +376,26 @@ pub extern "C" fn hsc_key_free(_key: *mut HscKey) {}
 #[cfg(feature = "test-vectors")]
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_test_kex_new_with_keys(
-    _alg: u32,
-    _priv_key: *const u8,
-    _priv_len: usize,
-    _out: *mut *mut HscKex,
-    _client_pub: *mut u8,
-    _cap: usize,
-    _len: *mut usize,
+    alg: u32,
+    priv_key: *const u8,
+    priv_len: usize,
+    out: *mut *mut HscKex,
+    client_pub: *mut u8,
+    cap: usize,
+    len: *mut usize,
 ) -> i32 {
-    HSC_ERR_NOT_READY
+    code(boundary(|| {
+        init::ready()?;
+        // SAFETY: checked by `input`; contract: `priv_len` readable bytes.
+        let private = unsafe { input(priv_key, priv_len)? };
+        kex_out(
+            crate::kex::Kex::with_keys(alg, private),
+            out,
+            client_pub,
+            cap,
+            len,
+        )
+    }))
 }
 
 #[cfg(feature = "test-vectors")]

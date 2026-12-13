@@ -28,7 +28,12 @@ impl Drop for Dir {
 }
 
 fn be32(b: &[u8]) -> Result<u32, Error> {
-    Ok(u32::from_be_bytes(b.get(..4).ok_or(Error::Arg)?.try_into().map_err(|_| Error::Arg)?))
+    Ok(u32::from_be_bytes(
+        b.get(..4)
+            .ok_or(Error::Arg)?
+            .try_into()
+            .map_err(|_| Error::Arg)?,
+    ))
 }
 
 impl Dir {
@@ -95,7 +100,9 @@ impl Dir {
         let out = out.get_mut(..total).ok_or(Error::Arg)?;
         let (body, mac_out) = out.split_at_mut(4 + packet_len);
         let (head, rest) = body.split_at_mut(5);
-        head.get_mut(..4).ok_or(Error::Internal)?.copy_from_slice(&(packet_len as u32).to_be_bytes());
+        head.get_mut(..4)
+            .ok_or(Error::Internal)?
+            .copy_from_slice(&(packet_len as u32).to_be_bytes());
         *head.get_mut(4).ok_or(Error::Internal)? = pad as u8;
         let (data, padding) = rest.split_at_mut(payload.len());
         data.copy_from_slice(payload);
@@ -118,7 +125,11 @@ impl Dir {
 
     fn check_len(&self, packet_len: usize) -> Result<(), Error> {
         let aligned = if self.etm { packet_len } else { 4 + packet_len };
-        if packet_len > HSC_RECV_PACKET_MAX || aligned % BLOCK != 0 || aligned < BLOCK || packet_len < 12 {
+        if packet_len > HSC_RECV_PACKET_MAX
+            || aligned % BLOCK != 0
+            || aligned < BLOCK
+            || packet_len < 12
+        {
             return Err(Error::Packet);
         }
         Ok(())
@@ -152,11 +163,15 @@ impl Dir {
                 return Err(Error::Mac);
             }
         }
-        let plain = self.scratch.get_mut(..4 + packet_len).ok_or(Error::Internal)?;
+        let plain = self
+            .scratch
+            .get_mut(..4 + packet_len)
+            .ok_or(Error::Internal)?;
         plain.copy_from_slice(body);
         let result = (|| {
             if self.etm {
-                self.ctr.apply(self.counter, plain.get_mut(4..).ok_or(Error::Internal)?)?;
+                self.ctr
+                    .apply(self.counter, plain.get_mut(4..).ok_or(Error::Internal)?)?;
             } else {
                 self.ctr.apply(self.counter, plain)?;
                 sym::hmac_parts(&self.mac_key, &[&seq.to_be_bytes(), plain], tag)?;

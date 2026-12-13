@@ -16,7 +16,9 @@ fn acvp_aes_ctr() {
             continue; // not negotiable in SSH policy
         }
         for t in g["tests"].as_array().unwrap() {
-            let (Some(_), Some(_), Some(iv)) = (t["pt"].as_str(), t["ct"].as_str(), t["iv"].as_str()) else {
+            let (Some(_), Some(_), Some(iv)) =
+                (t["pt"].as_str(), t["ct"].as_str(), t["iv"].as_str())
+            else {
                 continue;
             };
             if t["payloadLen"].as_u64().unwrap() % 8 != 0 || iv.len() != 32 {
@@ -53,12 +55,18 @@ fn acvp_hmac(file: &str, alg: hmac::Algorithm) {
 
 #[test]
 fn acvp_hmac_sha256() {
-    acvp_hmac("acvp/HMAC-SHA2-256-2.0/internalProjection.json", hmac::HMAC_SHA256);
+    acvp_hmac(
+        "acvp/HMAC-SHA2-256-2.0/internalProjection.json",
+        hmac::HMAC_SHA256,
+    );
 }
 
 #[test]
 fn acvp_hmac_sha512() {
-    acvp_hmac("acvp/HMAC-SHA2-512-2.0/internalProjection.json", hmac::HMAC_SHA512);
+    acvp_hmac(
+        "acvp/HMAC-SHA2-512-2.0/internalProjection.json",
+        hmac::HMAC_SHA512,
+    );
 }
 
 fn wycheproof_hmac(file: &str, alg: hmac::Algorithm) {
@@ -88,10 +96,16 @@ fn wycheproof_hmac(file: &str, alg: hmac::Algorithm) {
 
 #[test]
 fn wycheproof_hmac_sha256() {
-    wycheproof_hmac("wycheproof/testvectors_v1/hmac_sha256_test.json", hmac::HMAC_SHA256);
+    wycheproof_hmac(
+        "wycheproof/testvectors_v1/hmac_sha256_test.json",
+        hmac::HMAC_SHA256,
+    );
 }
 
 #[test]
 fn wycheproof_hmac_sha512() {
-    wycheproof_hmac("wycheproof/testvectors_v1/hmac_sha512_test.json", hmac::HMAC_SHA512);
+    wycheproof_hmac(
+        "wycheproof/testvectors_v1/hmac_sha512_test.json",
+        hmac::HMAC_SHA512,
+    );
 }
