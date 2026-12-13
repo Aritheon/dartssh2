@@ -24,8 +24,9 @@ void main() {
   }
 
   void setSequenceValue(SSHTransport transport, String field, int value) {
-    final sequence =
-        reflect(transport).getField(privateSymbol(field)).reflectee;
+    final sequence = reflect(
+      transport,
+    ).getField(privateSymbol(field)).reflectee;
     reflect(sequence).setField(packetPrivateSymbol('_value'), value);
   }
 
@@ -43,9 +44,8 @@ void main() {
       final senderSocket = _CaptureSSHSocket();
       final sender = SSHTransport(
         senderSocket,
-        algorithms: const SSHAlgorithms(
-          cipher: [SSHCipherType.aes128gcm],
-        ),
+        debugDartCrypto: true,
+        algorithms: const SSHAlgorithms(cipher: [SSHCipherType.aes128gcm]),
       );
 
       setPrivate(sender, '_clientCipherType', SSHCipherType.aes128gcm);
@@ -63,9 +63,8 @@ void main() {
       final receivedPacket = Completer<Uint8List>();
       final receiver = SSHTransport(
         receiverSocket,
-        algorithms: const SSHAlgorithms(
-          cipher: [SSHCipherType.aes128gcm],
-        ),
+        debugDartCrypto: true,
+        algorithms: const SSHAlgorithms(cipher: [SSHCipherType.aes128gcm]),
         onPacket: (packet) {
           if (!receivedPacket.isCompleted) {
             receivedPacket.complete(packet);
@@ -81,83 +80,83 @@ void main() {
 
       receiverSocket.addIncomingBytes(encryptedPacket);
 
-      final received =
-          await receivedPacket.future.timeout(const Duration(seconds: 2));
+      final received = await receivedPacket.future.timeout(
+        const Duration(seconds: 2),
+      );
       expect(received, payload);
 
       sender.close();
       receiver.close();
     });
 
-    test('reports AEAD authentication failure when packet is tampered',
-        () async {
-      final key = Uint8List(16);
-      final iv = Uint8List(12);
-      for (var i = 0; i < key.length; i++) {
-        key[i] = i;
-      }
-      for (var i = 0; i < iv.length; i++) {
-        iv[i] = i + 16;
-      }
+    test(
+      'reports AEAD authentication failure when packet is tampered',
+      () async {
+        final key = Uint8List(16);
+        final iv = Uint8List(12);
+        for (var i = 0; i < key.length; i++) {
+          key[i] = i;
+        }
+        for (var i = 0; i < iv.length; i++) {
+          iv[i] = i + 16;
+        }
 
-      final senderSocket = _CaptureSSHSocket();
-      final sender = SSHTransport(
-        senderSocket,
-        algorithms: const SSHAlgorithms(
-          cipher: [SSHCipherType.aes128gcm],
-        ),
-      );
+        final senderSocket = _CaptureSSHSocket();
+        final sender = SSHTransport(
+          senderSocket,
+          debugDartCrypto: true,
+          algorithms: const SSHAlgorithms(cipher: [SSHCipherType.aes128gcm]),
+        );
 
-      setPrivate(sender, '_clientCipherType', SSHCipherType.aes128gcm);
-      setPrivate(sender, '_localCipherKey', key);
-      setPrivate(sender, '_localIV', iv);
-      setPrivate(sender, '_kexInProgress', false);
-      setSequenceValue(sender, '_localPacketSN', 0);
+        setPrivate(sender, '_clientCipherType', SSHCipherType.aes128gcm);
+        setPrivate(sender, '_localCipherKey', key);
+        setPrivate(sender, '_localIV', iv);
+        setPrivate(sender, '_kexInProgress', false);
+        setSequenceValue(sender, '_localPacketSN', 0);
 
-      sender.sendPacket(Uint8List.fromList([251, 9, 8, 7]));
-      final tampered = Uint8List.fromList(senderSocket.packets.last);
-      tampered[tampered.length - 1] ^= 0x01;
+        sender.sendPacket(Uint8List.fromList([251, 9, 8, 7]));
+        final tampered = Uint8List.fromList(senderSocket.packets.last);
+        tampered[tampered.length - 1] ^= 0x01;
 
-      final receiverSocket = _CaptureSSHSocket();
-      final receiver = SSHTransport(
-        receiverSocket,
-        algorithms: const SSHAlgorithms(
-          cipher: [SSHCipherType.aes128gcm],
-        ),
-      );
+        final receiverSocket = _CaptureSSHSocket();
+        final receiver = SSHTransport(
+          receiverSocket,
+          debugDartCrypto: true,
+          algorithms: const SSHAlgorithms(cipher: [SSHCipherType.aes128gcm]),
+        );
 
-      setPrivate(receiver, '_remoteVersion', 'SSH-2.0-test');
-      setPrivate(receiver, '_serverCipherType', SSHCipherType.aes128gcm);
-      setPrivate(receiver, '_remoteCipherKey', key);
-      setPrivate(receiver, '_remoteIV', iv);
-      setSequenceValue(receiver, '_remotePacketSN', 0);
+        setPrivate(receiver, '_remoteVersion', 'SSH-2.0-test');
+        setPrivate(receiver, '_serverCipherType', SSHCipherType.aes128gcm);
+        setPrivate(receiver, '_remoteCipherKey', key);
+        setPrivate(receiver, '_remoteIV', iv);
+        setSequenceValue(receiver, '_remotePacketSN', 0);
 
-      receiverSocket.addIncomingBytes(tampered);
+        receiverSocket.addIncomingBytes(tampered);
 
-      await expectLater(
-        receiver.done,
-        throwsA(
-          predicate(
-            (error) =>
-                error is SSHPacketError &&
-                error.toString().contains('AEAD authentication failed'),
+        await expectLater(
+          receiver.done,
+          throwsA(
+            predicate(
+              (error) =>
+                  error is SSHPacketError &&
+                  error.toString().contains('AEAD authentication failed'),
+            ),
           ),
-        ),
-      );
+        );
 
-      sender.close();
-      receiver.close();
-    });
+        sender.close();
+        receiver.close();
+      },
+    );
 
     test('validates AEAD nonce IV length', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       expect(
-        () => reflect(transport).invoke(
-          privateSymbol('_nonceForSequence'),
-          [Uint8List(8), 0],
-        ),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_nonceForSequence'), [Uint8List(8), 0]),
         throwsA(isA<ArgumentError>()),
       );
 
@@ -166,7 +165,7 @@ void main() {
 
     test('consumeAeadPacket returns null for incomplete inputs', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_remoteVersion', 'SSH-2.0-test');
       setPrivate(transport, '_serverCipherType', SSHCipherType.aes128gcm);
@@ -175,16 +174,18 @@ void main() {
       setSequenceValue(transport, '_remotePacketSN', 0);
 
       final resultNoHeader = reflect(transport).invoke(
-          privateSymbol('_consumeAeadPacket'),
-          [SSHCipherType.aes128gcm]).reflectee;
+        privateSymbol('_consumeAeadPacket'),
+        [SSHCipherType.aes128gcm],
+      ).reflectee;
       expect(resultNoHeader, isNull);
 
       final dynamic buffer = getPrivate<dynamic>(transport, '_buffer');
       buffer.add(Uint8List.fromList([0, 0, 0, 20, 1, 2, 3]));
 
       final resultPartial = reflect(transport).invoke(
-          privateSymbol('_consumeAeadPacket'),
-          [SSHCipherType.aes128gcm]).reflectee;
+        privateSymbol('_consumeAeadPacket'),
+        [SSHCipherType.aes128gcm],
+      ).reflectee;
       expect(resultPartial, isNull);
 
       transport.close();
@@ -192,15 +193,24 @@ void main() {
 
     test('applyLocalKeys keeps AEAD mode without cipher/mac instances', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_kexType', SSHKexType.x25519);
       setPrivate(
-          transport, '_sharedSecret', SSHKexUtils.encodeMpint(BigInt.from(1)));
-      setPrivate(transport, '_exchangeHash',
-          Uint8List.fromList(List<int>.filled(32, 1)));
+        transport,
+        '_sharedSecret',
+        SSHKexUtils.encodeMpint(BigInt.from(1)),
+      );
       setPrivate(
-          transport, '_sessionId', Uint8List.fromList(List<int>.filled(32, 2)));
+        transport,
+        '_exchangeHash',
+        Uint8List.fromList(List<int>.filled(32, 1)),
+      );
+      setPrivate(
+        transport,
+        '_sessionId',
+        Uint8List.fromList(List<int>.filled(32, 2)),
+      );
       setPrivate(transport, '_clientCipherType', SSHCipherType.aes128gcm);
 
       reflect(transport).invoke(privateSymbol('_applyLocalKeys'), const []);
@@ -219,15 +229,24 @@ void main() {
 
     test('applyRemoteKeys keeps AEAD mode without cipher/mac instances', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_kexType', SSHKexType.x25519);
       setPrivate(
-          transport, '_sharedSecret', SSHKexUtils.encodeMpint(BigInt.from(1)));
-      setPrivate(transport, '_exchangeHash',
-          Uint8List.fromList(List<int>.filled(32, 3)));
+        transport,
+        '_sharedSecret',
+        SSHKexUtils.encodeMpint(BigInt.from(1)),
+      );
       setPrivate(
-          transport, '_sessionId', Uint8List.fromList(List<int>.filled(32, 4)));
+        transport,
+        '_exchangeHash',
+        Uint8List.fromList(List<int>.filled(32, 3)),
+      );
+      setPrivate(
+        transport,
+        '_sessionId',
+        Uint8List.fromList(List<int>.filled(32, 4)),
+      );
       setPrivate(transport, '_serverCipherType', SSHCipherType.aes128gcm);
 
       reflect(transport).invoke(privateSymbol('_applyRemoteKeys'), const []);
@@ -246,15 +265,24 @@ void main() {
 
     test('applyLocalKeys creates cipher and mac for non-AEAD algorithms', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_kexType', SSHKexType.x25519);
       setPrivate(
-          transport, '_sharedSecret', SSHKexUtils.encodeMpint(BigInt.from(5)));
-      setPrivate(transport, '_exchangeHash',
-          Uint8List.fromList(List<int>.filled(32, 6)));
+        transport,
+        '_sharedSecret',
+        SSHKexUtils.encodeMpint(BigInt.from(5)),
+      );
       setPrivate(
-          transport, '_sessionId', Uint8List.fromList(List<int>.filled(32, 7)));
+        transport,
+        '_exchangeHash',
+        Uint8List.fromList(List<int>.filled(32, 6)),
+      );
+      setPrivate(
+        transport,
+        '_sessionId',
+        Uint8List.fromList(List<int>.filled(32, 7)),
+      );
       setPrivate(transport, '_clientCipherType', SSHCipherType.aes128ctr);
       setPrivate(transport, '_clientMacType', SSHMacType.hmacSha256);
 
@@ -268,15 +296,24 @@ void main() {
 
     test('applyRemoteKeys creates cipher and mac for non-AEAD algorithms', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_kexType', SSHKexType.x25519);
       setPrivate(
-          transport, '_sharedSecret', SSHKexUtils.encodeMpint(BigInt.from(8)));
-      setPrivate(transport, '_exchangeHash',
-          Uint8List.fromList(List<int>.filled(32, 9)));
-      setPrivate(transport, '_sessionId',
-          Uint8List.fromList(List<int>.filled(32, 10)));
+        transport,
+        '_sharedSecret',
+        SSHKexUtils.encodeMpint(BigInt.from(8)),
+      );
+      setPrivate(
+        transport,
+        '_exchangeHash',
+        Uint8List.fromList(List<int>.filled(32, 9)),
+      );
+      setPrivate(
+        transport,
+        '_sessionId',
+        Uint8List.fromList(List<int>.filled(32, 10)),
+      );
       setPrivate(transport, '_serverCipherType', SSHCipherType.aes128ctr);
       setPrivate(transport, '_serverMacType', SSHMacType.hmacSha256);
 
@@ -292,6 +329,7 @@ void main() {
       final socket = _CaptureSSHSocket();
       final transport = SSHTransport(
         socket,
+        debugDartCrypto: true,
         algorithms: const SSHAlgorithms(
           cipher: [SSHCipherType.aes128gcm],
           mac: [SSHMacType.hmacSha256],
@@ -314,8 +352,9 @@ void main() {
       ).encode();
 
       expect(
-        () => reflect(transport)
-            .invoke(privateSymbol('_handleMessageKexInit'), [payload]),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_handleMessageKexInit'), [payload]),
         returnsNormally,
       );
 
@@ -324,15 +363,17 @@ void main() {
 
     test('sendPacket buffers non-kex packets during key exchange', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_kexInProgress', true);
 
       // 94 is outside control/kex message ranges and should be buffered.
       transport.sendPacket(Uint8List.fromList([94, 1, 2]));
 
-      final pending =
-          getPrivate<List<Uint8List>>(transport, '_rekeyPendingPackets');
+      final pending = getPrivate<List<Uint8List>>(
+        transport,
+        '_rekeyPendingPackets',
+      );
       expect(pending, hasLength(1));
       expect(pending.first, Uint8List.fromList([94, 1, 2]));
 
@@ -341,11 +382,12 @@ void main() {
 
     test('applyLocalKeys throws when cipher type is missing', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       expect(
-        () => reflect(transport)
-            .invoke(privateSymbol('_applyLocalKeys'), const []),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_applyLocalKeys'), const []),
         throwsA(isA<StateError>()),
       );
 
@@ -354,11 +396,12 @@ void main() {
 
     test('applyRemoteKeys throws when cipher type is missing', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       expect(
-        () => reflect(transport)
-            .invoke(privateSymbol('_applyRemoteKeys'), const []),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_applyRemoteKeys'), const []),
         throwsA(isA<StateError>()),
       );
 
@@ -367,20 +410,30 @@ void main() {
 
     test('applyLocalKeys throws when non-AEAD MAC type is missing', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_kexType', SSHKexType.x25519);
       setPrivate(
-          transport, '_sharedSecret', SSHKexUtils.encodeMpint(BigInt.from(11)));
-      setPrivate(transport, '_exchangeHash',
-          Uint8List.fromList(List<int>.filled(32, 12)));
-      setPrivate(transport, '_sessionId',
-          Uint8List.fromList(List<int>.filled(32, 13)));
+        transport,
+        '_sharedSecret',
+        SSHKexUtils.encodeMpint(BigInt.from(11)),
+      );
+      setPrivate(
+        transport,
+        '_exchangeHash',
+        Uint8List.fromList(List<int>.filled(32, 12)),
+      );
+      setPrivate(
+        transport,
+        '_sessionId',
+        Uint8List.fromList(List<int>.filled(32, 13)),
+      );
       setPrivate(transport, '_clientCipherType', SSHCipherType.aes128ctr);
 
       expect(
-        () => reflect(transport)
-            .invoke(privateSymbol('_applyLocalKeys'), const []),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_applyLocalKeys'), const []),
         throwsA(isA<StateError>()),
       );
 
@@ -389,20 +442,30 @@ void main() {
 
     test('applyRemoteKeys throws when non-AEAD MAC type is missing', () {
       final socket = _CaptureSSHSocket();
-      final transport = SSHTransport(socket);
+      final transport = SSHTransport(socket, debugDartCrypto: true);
 
       setPrivate(transport, '_kexType', SSHKexType.x25519);
       setPrivate(
-          transport, '_sharedSecret', SSHKexUtils.encodeMpint(BigInt.from(14)));
-      setPrivate(transport, '_exchangeHash',
-          Uint8List.fromList(List<int>.filled(32, 15)));
-      setPrivate(transport, '_sessionId',
-          Uint8List.fromList(List<int>.filled(32, 16)));
+        transport,
+        '_sharedSecret',
+        SSHKexUtils.encodeMpint(BigInt.from(14)),
+      );
+      setPrivate(
+        transport,
+        '_exchangeHash',
+        Uint8List.fromList(List<int>.filled(32, 15)),
+      );
+      setPrivate(
+        transport,
+        '_sessionId',
+        Uint8List.fromList(List<int>.filled(32, 16)),
+      );
       setPrivate(transport, '_serverCipherType', SSHCipherType.aes128ctr);
 
       expect(
-        () => reflect(transport)
-            .invoke(privateSymbol('_applyRemoteKeys'), const []),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_applyRemoteKeys'), const []),
         throwsA(isA<StateError>()),
       );
 
@@ -413,6 +476,7 @@ void main() {
       final socket = _CaptureSSHSocket();
       final transport = SSHTransport(
         socket,
+        debugDartCrypto: true,
         algorithms: const SSHAlgorithms(
           cipher: [SSHCipherType.aes128ctr],
           mac: [SSHMacType.hmacSha256],
@@ -435,8 +499,9 @@ void main() {
       ).encode();
 
       expect(
-        () => reflect(transport)
-            .invoke(privateSymbol('_handleMessageKexInit'), [payload]),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_handleMessageKexInit'), [payload]),
         throwsA(isA<StateError>()),
       );
 
@@ -447,6 +512,7 @@ void main() {
       final socket = _CaptureSSHSocket();
       final transport = SSHTransport(
         socket,
+        debugDartCrypto: true,
         algorithms: const SSHAlgorithms(
           cipher: [SSHCipherType.aes128ctr],
           mac: [SSHMacType.hmacSha256],
@@ -469,11 +535,47 @@ void main() {
       ).encode();
 
       expect(
-        () => reflect(transport)
-            .invoke(privateSymbol('_handleMessageKexInit'), [payload]),
+        () => reflect(
+          transport,
+        ).invoke(privateSymbol('_handleMessageKexInit'), [payload]),
         throwsA(isA<StateError>()),
       );
 
+      transport.close();
+    });
+  });
+
+  // Native twin: helix_ssh_crypto has no AEAD ciphers, so a native transport
+  // never reaches the AEAD paths above (D4), and applying keys natively never
+  // builds Dart cipher or MAC state.
+  group('SSHTransport AEAD (native mode)', () {
+    test('an AEAD-only cipher offer is rejected at construction', () {
+      final socket = _CaptureSSHSocket();
+      expect(
+        () => SSHTransport(
+          socket,
+          algorithms: const SSHAlgorithms(cipher: [SSHCipherType.aes128gcm]),
+        ),
+        throwsA(isA<SSHAlgorithmUnsupportedError>()),
+      );
+    });
+
+    test('applyLocalKeys/applyRemoteKeys build no Dart cipher or MAC', () {
+      final transport = SSHTransport(_CaptureSSHSocket());
+      setPrivate(transport, '_clientCipherType', SSHCipherType.aes128ctr);
+      setPrivate(transport, '_serverCipherType', SSHCipherType.aes128ctr);
+      reflect(transport).invoke(privateSymbol('_applyLocalKeys'), []);
+      reflect(transport).invoke(privateSymbol('_applyRemoteKeys'), []);
+      for (final f in [
+        '_encryptCipher',
+        '_decryptCipher',
+        '_localMac',
+        '_remoteMac',
+        '_localCipherKey',
+        '_remoteCipherKey',
+      ]) {
+        expect(getPrivate<Object?>(transport, f), isNull, reason: f);
+      }
       transport.close();
     });
   });

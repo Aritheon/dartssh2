@@ -10,6 +10,7 @@ Future<SSHClient> getHoneypotClient({
 }) async {
   return SSHClient(
     await SSHSocket.connect('test.rebex.net', 22),
+    debugDartCrypto: true,
     username: 'demo',
     onPasswordRequest: () => 'password',
     algorithms: algorithms,
@@ -20,6 +21,7 @@ Future<SSHClient> getHoneypotClient({
 Future<SSHClient> getDenyingHoneypotClient() async {
   return SSHClient(
     await SSHSocket.connect('honeypot.terminal.studio', 2023),
+    debugDartCrypto: true,
     username: 'root',
     onPasswordRequest: () => 'random',
   );
@@ -29,6 +31,7 @@ Future<SSHClient> getDenyingHoneypotClient() async {
 Future<SSHClient> getTestClient() async {
   return SSHClient(
     await SSHSocket.connect('test.rebex.net', 22),
+    debugDartCrypto: true,
     username: 'demo',
     onPasswordRequest: () => 'password',
   );
@@ -43,15 +46,13 @@ Future<List<SSHKeyPair>> getTestKeyPairs() async {
 ///
 /// The path is relative to the test/fixtures directory.
 String fixture(String path) {
-  return File('test/fixtures/$path')
-      .readAsStringSync()
-      .replaceAll('\r\n', '\n');
+  return File(
+    'test/fixtures/$path',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
 }
 
 /// Create a [SSH_Message_Channel_Close] message.
 Uint8List createChannelCloseMessage(int recipientChannel) {
-  final message = SSH_Message_Channel_Close(
-    recipientChannel: recipientChannel,
-  );
+  final message = SSH_Message_Channel_Close(recipientChannel: recipientChannel);
   return message.encode();
 }

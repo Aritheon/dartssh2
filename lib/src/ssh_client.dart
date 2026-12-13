@@ -28,13 +28,12 @@ import 'package:meta/meta.dart';
 /// https://datatracker.ietf.org/doc/html/rfc4252#section-8
 typedef SSHPasswordRequestHandler = FutureOr<String?> Function();
 
-typedef SSHChangePasswordRequestHandler = FutureOr<SSHChangePasswordResponse?>
-    Function(String prompt);
+typedef SSHChangePasswordRequestHandler =
+    FutureOr<SSHChangePasswordResponse?> Function(String prompt);
 
 /// https://datatracker.ietf.org/doc/html/rfc4256#section-3.3
-typedef SSHUserInfoRequestHandler = FutureOr<List<String>?> Function(
-  SSHUserInfoRequest request,
-);
+typedef SSHUserInfoRequestHandler =
+    FutureOr<List<String>?> Function(SSHUserInfoRequest request);
 
 /// https://datatracker.ietf.org/doc/html/rfc4252#section-5.4
 typedef SSHUserauthBannerHandler = void Function(String banner);
@@ -218,6 +217,10 @@ class SSHClient {
     this.agentHandler,
     this.keepAliveInterval = const Duration(seconds: 10),
     this.disableHostkeyVerification = false,
+
+    /// Test-only: run on the Dart crypto oracle instead of helix_ssh_crypto.
+    /// Throws [StateError] when asserts are off (see [SSHTransport]).
+    bool debugDartCrypto = false,
     String ident = 'DartSSH_2.0',
   }) : ident = _validateIdent(ident) {
     _transport = SSHTransport(
@@ -231,13 +234,13 @@ class SSHClient {
       onPacket: _handlePacket,
       disableHostkeyVerification: disableHostkeyVerification,
       version: ident,
+      debugDartCrypto: debugDartCrypto,
     );
 
     _transport.done.then(
       (_) => _handleTransportClosed(null),
-      onError: (e) => _handleTransportClosed(
-        e is SSHError ? e : SSHSocketError(e),
-      ),
+      onError: (e) =>
+          _handleTransportClosed(e is SSHError ? e : SSHSocketError(e)),
     );
 
     _authenticated.future.catchError(
@@ -251,11 +254,7 @@ class SSHClient {
 
   static String _validateIdent(String ident) {
     if (ident.isEmpty) {
-      throw ArgumentError.value(
-        ident,
-        'ident',
-        'must not be empty',
-      );
+      throw ArgumentError.value(ident, 'ident', 'must not be empty');
     }
 
     if (ident.contains('\r') || ident.contains('\n')) {
@@ -411,9 +410,7 @@ class SSHClient {
   /// remote side via a `direct-streamlocal@openssh.com` channel.
   ///
   /// This is the equivalent of `ssh -L localPort:remoteSocketPath`.
-  Future<SSHForwardChannel> forwardLocalUnix(
-    String remoteSocketPath,
-  ) async {
+  Future<SSHForwardChannel> forwardLocalUnix(String remoteSocketPath) async {
     await _authenticated.future;
     final channelController = await _openForwardLocalUnixChannel(
       remoteSocketPath,
@@ -847,11 +844,13 @@ class SSHClient {
     final response = await onChangePasswordRequest!(message.prompt);
     if (response == null) return _tryNextAuthMethod();
 
-    _sendMessage(SSH_Message_Userauth_Request.newPassword(
-      user: username,
-      oldPassword: response.oldPassword,
-      newPassword: response.newPassword,
-    ));
+    _sendMessage(
+      SSH_Message_Userauth_Request.newPassword(
+        user: username,
+        oldPassword: response.oldPassword,
+        newPassword: response.newPassword,
+      ),
+    );
   }
 
   Future<void> _handleUserauthInfoRequest(Uint8List payload) async {
@@ -1056,11 +1055,7 @@ class SSHClient {
       remoteMaximumPacketSize: message.maximumPacketSize,
     );
 
-    SSHAgentChannel(
-      channelController.channel,
-      handler,
-      printDebug: printDebug,
-    );
+    SSHAgentChannel(channelController.channel, handler, printDebug: printDebug);
   }
 
   /// Finds a remote forward that matches the given host and port.

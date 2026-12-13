@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' show max;
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/crypto/ssh_crypto.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
 import 'package:dartssh2/src/kex/kex_dh.dart';
@@ -34,10 +35,8 @@ typedef SSHPrintHandler = void Function(String?);
 /// [type] is the type of the host key, For example 'ssh-rsa',
 /// [fingerprint] OpenSSH-style SHA256 fingerprint of the host key,
 /// UTF-8 encoded as `SHA256:<base64>`.
-typedef SSHHostkeyVerifyHandler = FutureOr<bool> Function(
-  String type,
-  Uint8List fingerprint,
-);
+typedef SSHHostkeyVerifyHandler =
+    FutureOr<bool> Function(String type, Uint8List fingerprint);
 
 Uint8List _hostkeyFingerprint(Uint8List hostkey) {
   final fingerprint = SHA256Digest().process(hostkey);
@@ -105,14 +104,103 @@ class SSHTransport {
     this.version = 'DartSSH_2.0',
     this.printDebug,
     this.printTrace,
-    this.algorithms = const SSHAlgorithms(),
     this.onVerifyHostKey,
     this.onReady,
     this.onPacket,
     this.disableHostkeyVerification = false,
-  }) {
+    bool debugDartCrypto = false,
+    SSHAlgorithms algorithms = const SSHAlgorithms(),
+  }) : _dartCrypto = _oracle || debugDartCrypto,
+       algorithms = _preflight(socket, isServer, debugDartCrypto, algorithms) {
     _initSocket();
     _startHandshake();
+  }
+
+  static const _oracle = bool.fromEnvironment('DARTSSH2_DART_CRYPTO');
+
+  /// Dart crypto (the test oracle) instead of helix_ssh_crypto.
+  final bool _dartCrypto;
+
+  static const _nativeKexTypes = {
+    SSHKexType.mlkem768x25519Sha256,
+    SSHKexType.x25519,
+    SSHKexType.nistp256,
+    SSHKexType.nistp384,
+    SSHKexType.nistp521,
+    SSHKexType.dh14Sha256,
+  };
+  static const _nativeHostkeyTypes = {
+    SSHHostkeyType.ed25519,
+    SSHHostkeyType.ecdsa256,
+    SSHHostkeyType.ecdsa384,
+    SSHHostkeyType.ecdsa521,
+  };
+  static const _nativeCipherTypes = {
+    SSHCipherType.aes128ctr,
+    SSHCipherType.aes256ctr,
+  };
+  static const _nativeMacTypes = {
+    SSHMacType.hmacSha256,
+    SSHMacType.hmacSha512,
+    SSHMacType.hmacSha256Etm,
+    SSHMacType.hmacSha512Etm,
+  };
+
+  /// D3/D4/D5, before anything is written: the oracle switch is test-only,
+  /// server mode needs the oracle, the native library must be ready, and in
+  /// native mode the offer is the caller's list filtered to what the library
+  /// implements (order kept; an empty category throws). Any failure destroys
+  /// the socket, since the caller never gets a transport to close.
+  static SSHAlgorithms _preflight(
+    SSHSocket socket,
+    bool isServer,
+    bool debugDartCrypto,
+    SSHAlgorithms algorithms,
+  ) {
+    try {
+      if (debugDartCrypto) {
+        var assertsOn = false;
+        assert(assertsOn = true);
+        if (!assertsOn) {
+          throw StateError('debugDartCrypto is test-only (asserts are off)');
+        }
+      }
+      if (_oracle || debugDartCrypto) return algorithms;
+      if (isServer) {
+        throw UnsupportedError('server mode is test-only (Dart crypto oracle)');
+      }
+      SshNativeCrypto.ensureReady();
+      List<T> only<T>(String category, List<T> offer, Set<T> native) {
+        final list = offer.where(native.contains).toList();
+        if (list.isEmpty) throw SSHAlgorithmUnsupportedError(category);
+        return list;
+      }
+
+      return SSHAlgorithms(
+        kex: only('kex', algorithms.kex, _nativeKexTypes),
+        hostkey: only('hostkey', algorithms.hostkey, _nativeHostkeyTypes),
+        cipher: only('cipher', algorithms.cipher, _nativeCipherTypes),
+        mac: only('mac', algorithms.mac, _nativeMacTypes),
+      );
+    } catch (_) {
+      socket.destroy();
+      rethrow;
+    }
+  }
+
+  /// Native kex in flight; freed right after derive.
+  NativeKex? _nativeKex;
+
+  /// Derived native directions waiting for their NEWKEYS, and the live ones.
+  NativeDir? _pendingTx, _pendingRx, _liveTx, _liveRx;
+
+  void _freeNative() {
+    _nativeKex?.free();
+    _pendingTx?.free();
+    _pendingRx?.free();
+    _liveTx?.free();
+    _liveRx?.free();
+    _nativeKex = _pendingTx = _pendingRx = _liveTx = _liveRx = null;
   }
 
   /// A completer that completes when the transport is closed or terminated,
@@ -257,6 +345,10 @@ class SSHTransport {
       return;
     }
 
+    if (_liveTx != null) {
+      throw StateError('native packet engine not wired (Task 3)');
+    }
+
     // Check if encryption is enabled and if we have MAC types initialized
     final clientMacType = _clientMacType;
     final serverMacType = _serverMacType;
@@ -290,8 +382,9 @@ class SSHTransport {
       // We need to account for the 1 byte padding length field
       final paddingLength = blockSize - ((data.length + 1) % blockSize);
       // Ensure padding is at least 4 bytes as per SSH spec
-      final adjustedPaddingLength =
-          paddingLength < 4 ? paddingLength + blockSize : paddingLength;
+      final adjustedPaddingLength = paddingLength < 4
+          ? paddingLength + blockSize
+          : paddingLength;
 
       // Calculate the total packet length (excluding the length field itself)
       final packetLength = 1 + data.length + adjustedPaddingLength;
@@ -307,12 +400,16 @@ class SSHTransport {
 
       // Add random padding (RFC 4253 §6)
       payloadToEncrypt.setRange(
-          1 + data.length, packetLength, randomBytes(adjustedPaddingLength));
+        1 + data.length,
+        packetLength,
+        randomBytes(adjustedPaddingLength),
+      );
 
       // Verify that the payload length is a multiple of the block size
       if (payloadToEncrypt.length % blockSize != 0) {
         throw StateError(
-            'Payload length ${payloadToEncrypt.length} is not a multiple of block size $blockSize');
+          'Payload length ${payloadToEncrypt.length} is not a multiple of block size $blockSize',
+        );
       }
 
       // Encrypt the payload
@@ -367,8 +464,10 @@ class SSHTransport {
   /// Constructs the packet length and padding, generates random padding bytes,
   /// encrypts the payload with GCM, and writes the packet to the socket.
   void _sendAeadPacket(Uint8List data, SSHCipherType cipherType) {
-    final paddingLength =
-        _alignedPaddingLength(data.length, cipherType.blockSize);
+    final paddingLength = _alignedPaddingLength(
+      data.length,
+      cipherType.blockSize,
+    );
     final packetLength = 1 + data.length + paddingLength;
 
     final aad = Uint8List(4)..buffer.asByteData().setUint32(0, packetLength);
@@ -378,7 +477,10 @@ class SSHTransport {
       ..setRange(1, 1 + data.length, data);
 
     plaintext.setRange(
-        1 + data.length, packetLength, randomBytes(paddingLength));
+      1 + data.length,
+      packetLength,
+      randomBytes(paddingLength),
+    );
 
     final encrypted = _processAead(
       key: _localCipherKey!,
@@ -438,6 +540,7 @@ class SSHTransport {
   /// Closes the SSH transport, cancels the socket subscription, and terminates the connection.
   void close() {
     printDebug?.call('SSHTransport.close');
+    _freeNative();
     if (isClosed) return;
     _socketSubscription?.cancel();
     _socketSubscription = null;
@@ -448,6 +551,7 @@ class SSHTransport {
   /// Closes the SSH transport and completes the [done] future with an [error].
   void closeWithError(SSHError error, [StackTrace? stackTrace]) {
     printDebug?.call('SSHTransport.closeWithError $error');
+    _freeNative();
     if (isClosed) return;
     _socketSubscription?.cancel();
     _socketSubscription = null;
@@ -479,7 +583,9 @@ class SSHTransport {
       // and reach `done`; rethrowing left `done` pending and the socket open.
       // Fixed text: the type only, never the bytes.
       closeWithError(
-          SSHPacketError('Malformed packet (${e.runtimeType})'), stackTrace);
+        SSHPacketError('Malformed packet (${e.runtimeType})'),
+        stackTrace,
+      );
     }
   }
 
@@ -571,6 +677,9 @@ class SSHTransport {
   /// WITHOUT `packet length`, `padding length`, `padding` and `MAC`. Returns
   /// `null` if there is not enough data in the buffer to read the packet.
   Uint8List? _consumePacket() {
+    if (_liveRx != null) {
+      throw StateError('native packet engine not wired (Task 3)');
+    }
     return (_decryptCipher == null && _remoteCipherKey == null)
         ? _consumeClearTextPacket()
         : _consumeEncryptedPacket();
@@ -795,8 +904,11 @@ class SSHTransport {
   ///
   /// For ETM (Encrypt-Then-MAC) algorithms, the MAC is calculated on the packet length and encrypted payload.
   /// For standard MAC algorithms, the MAC is calculated on the unencrypted packet.
-  void _verifyPacketMac(Uint8List payload, Uint8List actualMac,
-      {bool isEncrypted = false}) {
+  void _verifyPacketMac(
+    Uint8List payload,
+    Uint8List actualMac, {
+    bool isEncrypted = false,
+  }) {
     final macSize = _remoteMac!.macSize;
     if (actualMac.length != macSize) {
       // Fixed text: no MAC bytes (ArgumentError.value carried them as
@@ -841,6 +953,12 @@ class SSHTransport {
 
   /// Derives and applies the encryption and MAC keys for local-to-remote communication.
   void _applyLocalKeys() {
+    if (!_dartCrypto) {
+      _liveTx?.free();
+      _liveTx = _pendingTx;
+      _pendingTx = null;
+      return;
+    }
     final cipherType = isClient ? _clientCipherType : _serverCipherType;
     if (cipherType == null) throw StateError('No cipher type selected');
 
@@ -879,6 +997,12 @@ class SSHTransport {
 
   /// Derives and applies the decryption and MAC keys for remote-to-local communication.
   void _applyRemoteKeys() {
+    if (!_dartCrypto) {
+      _liveRx?.free();
+      _liveRx = _pendingRx;
+      _pendingRx = null;
+      return;
+    }
     final cipherType = isClient ? _serverCipherType : _clientCipherType;
     if (cipherType == null) throw StateError('No cipher type selected');
 
@@ -1161,6 +1285,18 @@ class SSHTransport {
     printDebug?.call('SSHTransport._clientMacType: $_clientMacType');
     printDebug?.call('SSHTransport._serverMacType: $_serverMacType');
 
+    if (!_dartCrypto) {
+      // Native mode is client-only and never offers GEX (see _preflight).
+      _nativeKex?.free();
+      final kex = _nativeKex = NativeKex(_kexType!);
+      final SSHMessage init = _kexType == SSHKexType.dh14Sha256
+          ? SSH_Message_KexDH_Init(e: decodeBigIntWithSign(1, kex.clientPublic))
+          : SSH_Message_KexECDH_Init(kex.clientPublic);
+      sendPacket(init.encode());
+      printTrace?.call('-> $socket: $init');
+      return;
+    }
+
     switch (_kexType) {
       case SSHKexType.mlkem768x25519Sha256:
         _kex = SSHKexMlKem768X25519();
@@ -1211,6 +1347,13 @@ class SSHTransport {
       throw SSHStateError('kexType has not been negotiated');
     }
 
+    final nativeKex = _nativeKex;
+    if (nativeKex != null) {
+      return _finishKexReply(
+        _handleNativeKexReply(nativeKex, kexType, payload),
+      );
+    }
+
     if (kex == null) {
       if (kexType.isGroupExchange == true) {
         return _handleMessageKexGexReply(payload);
@@ -1242,8 +1385,9 @@ class SSHTransport {
       hostSignature = message.signature;
       serverKexKey = message.ecdhPublicKey;
       clientKexKey = kex.publicKey;
-      sharedSecret =
-          SSHKexUtils.encodeMpint(kex.computeSecret(message.ecdhPublicKey));
+      sharedSecret = SSHKexUtils.encodeMpint(
+        kex.computeSecret(message.ecdhPublicKey),
+      );
     } else if (kex is SSHKexHybrid) {
       final message = SSH_Message_KexECDH_Reply.decode(payload);
       printTrace?.call('<- $socket: $message');
@@ -1282,6 +1426,74 @@ class SSHTransport {
     _sessionId ??= exchangeHash;
     _sharedSecret = sharedSecret;
 
+    _finishKexReply(hostkey);
+  }
+
+  /// Native half of KEX_REPLY: H, host signature, then the directions are
+  /// derived at once (before the possibly async host-key prompt) and the kex
+  /// is freed. Returns the host key blob.
+  Uint8List _handleNativeKexReply(
+    NativeKex kex,
+    SSHKexType kexType,
+    Uint8List payload,
+  ) {
+    final Uint8List hostkey, signature, clientPub, serverPub, serverRaw;
+    if (kexType == SSHKexType.dh14Sha256) {
+      final message = SSH_Message_KexDH_Reply.decode(payload);
+      printTrace?.call('<- $socket: $message');
+      hostkey = message.hostPublicKey;
+      signature = message.signature;
+      clientPub = encodeBigInt(decodeBigIntWithSign(1, kex.clientPublic));
+      serverPub = encodeBigInt(message.f);
+      serverRaw = encodeBigIntAsUnsigned(message.f);
+    } else {
+      final message = SSH_Message_KexECDH_Reply.decode(payload);
+      printTrace?.call('<- $socket: $message');
+      hostkey = message.hostPublicKey;
+      signature = message.signature;
+      clientPub = kex.clientPublic;
+      serverPub = serverRaw = message.ecdhPublicKey;
+    }
+
+    final exchangeHash = kex.finish(
+      serverRaw,
+      SSHKexUtils.exchangeHashPrefix(
+        clientVersion: _localVersion,
+        serverVersion: _remoteVersion!,
+        clientKexInit: _localKexInit,
+        serverKexInit: _remoteKexInit,
+        hostKey: hostkey,
+        clientPublicKey: clientPub,
+        serverPublicKey: serverPub,
+      ),
+    );
+
+    if (!disableHostkeyVerification &&
+        !nativeVerify(_hostkeyType!, hostkey, signature, exchangeHash)) {
+      throw SSHHostkeyError('Signature verification failed');
+    }
+
+    _exchangeHash = exchangeHash;
+    _sessionId ??= exchangeHash;
+
+    _pendingTx?.free();
+    _pendingRx?.free();
+    final (tx, rx) = kex.derive(
+      _sessionId!,
+      _clientCipherType!,
+      _clientMacType!,
+      _serverCipherType!,
+      _serverMacType!,
+    );
+    _pendingTx = tx;
+    _pendingRx = rx;
+    kex.free();
+    _nativeKex = null;
+    return hostkey;
+  }
+
+  /// Shared tail of KEX_REPLY: host-key prompt, then NEWKEYS and local keys.
+  void _finishKexReply(Uint8List hostkey) {
     final fingerprint = _hostkeyFingerprint(hostkey);
 
     if (_hostkeyVerified) {
@@ -1306,11 +1518,11 @@ class SSHTransport {
           } catch (e, stackTrace) {
             // Outside _onSocketData's guard (async continuation): close here.
             closeWithError(
-                e is SSHError
-                    ? e
-                    : SSHHandshakeError(
-                        'Key exchange failed (${e.runtimeType})'),
-                stackTrace);
+              e is SSHError
+                  ? e
+                  : SSHHandshakeError('Key exchange failed (${e.runtimeType})'),
+              stackTrace,
+            );
             return;
           }
           onReady?.call();
@@ -1321,10 +1533,11 @@ class SSHTransport {
         // parameter check throw here, leaving done pending. Fixed text: the
         // verifier's message may hold anything.
         closeWithError(
-            error is SSHError
-                ? error
-                : SSHHostkeyError('Hostkey verification failed'),
-            stackTrace);
+          error is SSHError
+              ? error
+              : SSHHostkeyError('Hostkey verification failed'),
+          stackTrace,
+        );
       },
     );
   }
@@ -1366,8 +1579,9 @@ class SSHTransport {
   void rekey() {
     printDebug?.call('SSHTransport.rekey');
     if (_kexInProgress) {
-      printDebug
-          ?.call('Key exchange already in progress, ignoring rekey request');
+      printDebug?.call(
+        'Key exchange already in progress, ignoring rekey request',
+      );
       return;
     }
     _sendKexInit();

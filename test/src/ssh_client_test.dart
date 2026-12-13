@@ -16,38 +16,42 @@ void main() {
       client.close();
     });
 
-    test('onVerifyHostKey is called with OpenSSH-style SHA256 fingerprint',
-        () async {
-      var verifyCalled = false;
-      String? hostkeyType;
-      String? hostkeyFingerprint;
+    test(
+      'onVerifyHostKey is called with OpenSSH-style SHA256 fingerprint',
+      () async {
+        var verifyCalled = false;
+        String? hostkeyType;
+        String? hostkeyFingerprint;
 
-      var client = SSHClient(
-        await SSHSocket.connect('test.rebex.net', 22),
-        username: 'demo',
-        onPasswordRequest: () => 'password',
-        onVerifyHostKey: (type, fingerprint) {
-          verifyCalled = true;
-          hostkeyType = type;
-          hostkeyFingerprint = utf8.decode(fingerprint);
-          return true;
-        },
-      );
+        var client = SSHClient(
+          await SSHSocket.connect('test.rebex.net', 22),
+          debugDartCrypto: true,
+          username: 'demo',
+          onPasswordRequest: () => 'password',
+          onVerifyHostKey: (type, fingerprint) {
+            verifyCalled = true;
+            hostkeyType = type;
+            hostkeyFingerprint = utf8.decode(fingerprint);
+            return true;
+          },
+        );
 
-      await client.authenticated;
-      client.close();
+        await client.authenticated;
+        client.close();
 
-      expect(verifyCalled, isTrue);
-      expect(hostkeyType, isNotEmpty);
-      expect(hostkeyFingerprint, startsWith('SHA256:'));
-      final base64Part = hostkeyFingerprint!.substring(7);
-      expect(base64Part.length, equals(43));
-      expect(() => base64.decode('$base64Part='), returnsNormally);
-    });
+        expect(verifyCalled, isTrue);
+        expect(hostkeyType, isNotEmpty);
+        expect(hostkeyFingerprint, startsWith('SHA256:'));
+        final base64Part = hostkeyFingerprint!.substring(7);
+        expect(base64Part.length, equals(43));
+        expect(() => base64.decode('$base64Part='), returnsNormally);
+      },
+    );
 
     test('onVerifyHostKey returning false aborts connection', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
+        debugDartCrypto: true,
         username: 'demo',
         onPasswordRequest: () => 'password',
         onVerifyHostKey: (type, fingerprint) {
@@ -116,6 +120,7 @@ void main() {
     test('throws SSHAuthFailError when public key is wrong', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
+        debugDartCrypto: true,
         username: 'demos',
         identities: await getTestKeyPairs(),
       );
@@ -131,11 +136,9 @@ void main() {
     test('throws SSHAuthFailError when all public keys are wrong', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
+        debugDartCrypto: true,
         username: 'bad-user',
-        identities: [
-          ...await getTestKeyPairs(),
-          ...await getTestKeyPairs(),
-        ],
+        identities: [...await getTestKeyPairs(), ...await getTestKeyPairs()],
       );
       try {
         await client.authenticated;
@@ -151,6 +154,7 @@ void main() {
       () async {
         var client = SSHClient(
           await SSHSocket.connect('test.rebex.net', 22),
+          debugDartCrypto: true,
           username: 'demo',
           onPasswordRequest: () => 'bad-password',
           identities: await getTestKeyPairs(),
@@ -168,6 +172,7 @@ void main() {
     test('throws SSHAuthFailError when identity is empty', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
+        debugDartCrypto: true,
         username: 'demo',
         identities: [],
       );
@@ -183,6 +188,7 @@ void main() {
     test('throws SSHAuthAbortError when the handshake is aborted', () async {
       var client = SSHClient(
         await SSHSocket.connect('bing.com', 443),
+        debugDartCrypto: true,
         username: 'root',
         onPasswordRequest: () => 'bad-password',
       );
@@ -192,8 +198,10 @@ void main() {
         fail('should have thrown');
       } catch (e) {
         expect(e, isA<SSHAuthAbortError>());
-        expect((e as SSHAuthAbortError).reason,
-            anyOf(isNull, isA<SSHSocketError>()));
+        expect(
+          (e as SSHAuthAbortError).reason,
+          anyOf(isNull, isA<SSHSocketError>()),
+        );
       }
 
       client.close();
