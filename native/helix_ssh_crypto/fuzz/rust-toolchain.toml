@@ -1,0 +1,4 @@
+# cargo-fuzz needs nightly (-Zsanitizer); pinned, and used only in this directory (D8).
+[toolchain]
+channel = "nightly-2026-12-12"
+profile = "minimal"
