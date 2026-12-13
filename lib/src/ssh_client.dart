@@ -11,6 +11,7 @@ import 'package:dartssh2/src/ssh_channel.dart';
 import 'package:dartssh2/src/ssh_channel_id.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_forward.dart';
+import 'package:dartssh2/src/ssh_hostkey.dart';
 import 'package:dartssh2/src/ssh_keepalive.dart';
 import 'package:dartssh2/src/ssh_key_pair.dart';
 import 'package:dartssh2/src/ssh_session.dart';
@@ -293,6 +294,11 @@ class SSHClient {
       : null;
 
   SSHAuthMethod? _currentAuthMethod;
+
+  /// The last identity skipped because it could not sign (for example RSA
+  /// under 2048 bits). Reported instead of a bare SSHAuthFailError when no
+  /// other identity or method logs in, so the caller can say why.
+  SSHKeyRejectedError? _rejectedKey;
 
   /// A [Future] that completes when the client has authenticated, or
   /// completes with an error if the client could not authenticate.
@@ -1178,7 +1184,7 @@ class SSHClient {
 
     if (_authMethodsLeft.isEmpty) {
       return _authenticated.completeError(
-        SSHAuthFailError('All authentication methods failed'),
+        _rejectedKey ?? SSHAuthFailError('All authentication methods failed'),
         StackTrace.current,
       );
     }
@@ -1229,13 +1235,23 @@ class SSHClient {
       publicKey: keyPair.toPublicKey().encode(),
     );
 
+    // Sign before anything is sent for this key: a key that cannot sign is
+    // skipped, like OpenSSH does, and the next identity or method is tried.
+    final SSHSignature signature;
+    try {
+      signature = keyPair.sign(challenge);
+    } on SSHKeyRejectedError catch (e) {
+      printDebug?.call('skipping identity ${keyPair.type}: $e');
+      _rejectedKey = e;
+      return _tryNextAuthMethod();
+    }
+
     _sendMessage(
       SSH_Message_Userauth_Request.publicKey(
         username: username,
         publicKeyAlgorithm: keyPair.type,
         publicKey: keyPair.toPublicKey().encode(),
-        signature: keyPair.sign(challenge).encode(),
-        // signature: null,
+        signature: signature.encode(),
       ),
     );
   }

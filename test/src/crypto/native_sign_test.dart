@@ -9,10 +9,13 @@ import 'package:dartssh2/src/crypto/ssh_crypto.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ed25519.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
+import 'package:dartssh2/src/message/msg_service.dart';
+import 'package:dartssh2/src/message/msg_userauth.dart';
 import 'package:dartssh2/src/ssh_hostkey.dart';
 import 'package:test/test.dart';
 
 import '../../test_utils.dart';
+import 'oracle_peer.dart';
 
 final _rng = Random.secure();
 Uint8List _msg() => Uint8List.fromList(
@@ -29,6 +32,74 @@ bool _verify(SSHKeyPair k, Uint8List m, SSHSignature s) =>
       SSHRsaPublicKey p => p.verify(m, s as SSHRsaSignature),
       _ => throw StateError('unexpected key'),
     };
+
+SSHKeyPair _weakRsa() {
+  final json = jsonDecode(
+    File(
+      'test/fixtures/wycheproof/testvectors_v1/rsa_pkcs1_1024_sig_gen_test.json',
+    ).readAsStringSync(),
+  );
+  return SSHKeyPair.fromPem(
+    json['testGroups'][0]['privateKeyPem'] as String,
+  ).single;
+}
+
+/// Logs in to an oracle server that accepts only ed25519 keys and the
+/// password 'pw'. Returns the error `authenticated` failed with (null on
+/// success) and the auth requests the server saw ("method/algorithm").
+Future<(Object?, List<String>)> _login(
+  List<SSHKeyPair> identities, {
+  String? password,
+}) async {
+  final seen = <String>[];
+  late final OraclePeer peer;
+  peer = OraclePeer(
+    kex: SSHKexType.x25519,
+    hostkey: SSHHostkeyType.ed25519,
+    onPacket: (p) {
+      if (p[0] == 5) {
+        peer.server.sendPacket(
+          SSH_Message_Service_Accept('ssh-userauth').encode(),
+        );
+      } else if (p[0] == 50) {
+        final r = SSH_Message_Userauth_Request.decode(p);
+        seen.add('${r.methodName}/${r.publicKeyAlgorithm ?? ''}');
+        final ok =
+            (r.methodName == 'publickey' &&
+                r.publicKeyAlgorithm == 'ssh-ed25519' &&
+                r.signature != null) ||
+            (r.methodName == 'password' && r.password == 'pw');
+        peer.server.sendPacket(
+          ok
+              ? SSH_Message_Userauth_Success().encode()
+              : SSH_Message_Userauth_Failure(
+                  methodsLeft: ['publickey', 'password'],
+                ).encode(),
+        );
+      }
+    },
+  );
+  final client = SSHClient(
+    peer.clientSocket,
+    username: 'u',
+    identities: identities,
+    onPasswordRequest: password == null ? null : () => password,
+    algorithms: const SSHAlgorithms(
+      kex: [SSHKexType.x25519],
+      hostkey: [SSHHostkeyType.ed25519],
+    ),
+  );
+  Object? error;
+  try {
+    await client.authenticated.timeout(const Duration(seconds: 10));
+  } catch (e) {
+    error = e;
+  } finally {
+    client.close();
+    peer.server.close();
+  }
+  return (error, seen);
+}
 
 void main() {
   final keys = {
@@ -138,5 +209,28 @@ void main() {
         isA<SSHKeyRejectedError>().having((e) => e.tooWeak, 'tooWeak', false),
       ),
     );
+  });
+
+  group('a weak RSA identity is skipped, never sent (F2)', () {
+    test('[rsa1024, ed25519] -> logs in with ed25519', () async {
+      final (error, seen) = await _login([_weakRsa(), keys['ed25519']!]);
+      expect(error, isNull);
+      expect(seen, ['publickey/ssh-ed25519']);
+    });
+
+    test('[rsa1024] then password -> logs in with the password', () async {
+      final (error, seen) = await _login([_weakRsa()], password: 'pw');
+      expect(error, isNull);
+      expect(seen, ['password/']);
+    });
+
+    test('[rsa1024] alone -> authenticated fails with the rejection', () async {
+      final (error, seen) = await _login([_weakRsa()]);
+      expect(
+        error,
+        isA<SSHKeyRejectedError>().having((e) => e.tooWeak, 'tooWeak', true),
+      );
+      expect(seen, ['none/']);
+    });
   });
 }
