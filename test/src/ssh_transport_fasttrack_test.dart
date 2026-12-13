@@ -74,6 +74,11 @@ double _consecutiveFraction(List<Uint8List> paddings) {
   return consecutive / pairs;
 }
 
+void _checkPadding(int padding, int span, int align, String where) {
+  expect(padding, inInclusiveRange(4, 255), reason: '$where padding');
+  expect(span % align, 0, reason: '$where span $span not aligned to $align');
+}
+
 /// Feeds [bytes] to a fresh client transport (after [setUp]) and returns what
 /// `done` delivered, or 'hang' after 2 s. Errors that escape `_onSocketData`
 /// are collected in [uncaught].
@@ -156,6 +161,84 @@ void main() {
     final zeros = padding.where((b) => b == 0).length;
     // Random padding gives about 1/256 zero bytes; the old padding was all zero.
     expect(zeros / padding.length, lessThan(0.05));
+  });
+
+  // M6 (review lane review-ssh-fasttrack, 80f15ad): padding COUNT
+  // invariants; the FT2/FT3 tests above check randomness only.
+  group('RFC 4253 §6 padding invariants', () {
+    test('plain path (SSHPacket.pack), align 8 and 16', () {
+      for (final align in [8, 16]) {
+        for (var n = 0; n <= 600; n++) {
+          final packet = SSHPacket.pack(Uint8List(n), align: align);
+          final padding = SSHPacket.readPaddingLength(packet);
+          expect(SSHPacket.readPacketLength(packet), 1 + n + padding);
+          // The length field counts here: the whole packet is encrypted.
+          _checkPadding(padding, packet.length, align, 'plain n=$n');
+        }
+      }
+    });
+
+    test('EtM path (aes128-ctr + hmac-sha2-256-etm)', () {
+      final socket = _CaptureSSHSocket();
+      final t = SSHTransport(socket);
+      _set(t, '_clientCipherType', SSHCipherType.aes128ctr);
+      _set(t, '_clientMacType', SSHMacType.hmacSha256Etm);
+      _set(
+          t,
+          '_encryptCipher',
+          SSHCipherType.aes128ctr
+              .createCipher(_ctrKey, _ctrIv, forEncryption: true));
+      _set(t, '_localMac', SSHMacType.hmacSha256Etm.createMac(_macKey));
+      _set(t, '_kexInProgress', false);
+      final decrypt = SSHCipherType.aes128ctr
+          .createCipher(_ctrKey, _ctrIv, forEncryption: false);
+      for (var n = 0; n <= 600; n++) {
+        final before = socket.packets.length;
+        t.sendPacket(Uint8List(n));
+        final packet = socket.packets[before];
+        final length = ByteData.sublistView(packet).getUint32(0);
+        expect(packet.length, 4 + length + 32);
+        final plain = decrypt.processAll(packet.sublist(4, 4 + length));
+        final padding = plain[0];
+        expect(length, 1 + n + padding);
+        // EtM: the length field is in the clear and left out of the span.
+        _checkPadding(padding, length, 16, 'etm n=$n');
+      }
+      t.close();
+    });
+
+    test('AEAD path (aes128-gcm)', () {
+      final socket = _CaptureSSHSocket();
+      final t = SSHTransport(socket);
+      _set(t, '_clientCipherType', SSHCipherType.aes128gcm);
+      _set(t, '_localCipherKey', _ctrKey);
+      _set(t, '_localIV', _bytes(12, 60));
+      _set(t, '_kexInProgress', false);
+      for (var n = 0; n <= 600; n++) {
+        final before = socket.packets.length;
+        t.sendPacket(Uint8List(n));
+        final packet = socket.packets[before];
+        final length = ByteData.sublistView(packet).getUint32(0);
+        expect(packet.length, 4 + length + 16);
+        final plain = reflect(t).invoke(
+          MirrorSystem.getSymbol('_processAead', _transportLibrary),
+          [],
+          {
+            #key: _ctrKey,
+            #iv: _bytes(12, 60),
+            #sequence: n,
+            #aad: packet.sublist(0, 4),
+            #input: packet.sublist(4),
+            #forEncryption: false,
+          },
+        ).reflectee as Uint8List;
+        final padding = plain[0];
+        expect(length, 1 + n + padding);
+        // RFC 5647 §7.2: the length field is AAD, outside the span.
+        _checkPadding(padding, length, 16, 'aead n=$n');
+      }
+      t.close();
+    });
   });
 
   group('FT14 malformed input ends in an SSHError on done', () {
