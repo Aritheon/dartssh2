@@ -11,9 +11,12 @@
 )]
 
 pub mod consts;
+pub mod dh;
 pub mod error;
 pub mod ffi;
 pub mod guard;
 pub mod init;
-pub mod sym;
+pub mod kdf;
+pub mod kex;
 pub mod packet;
+pub mod sym;

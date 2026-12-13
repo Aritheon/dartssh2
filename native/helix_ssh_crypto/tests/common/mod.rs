@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 /// `<fork>/test/fixtures/<rel>`.
 pub fn fixture(rel: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures").join(rel)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test/fixtures")
+        .join(rel)
 }
 
 pub fn json(rel: &str) -> serde_json::Value {
@@ -27,5 +29,7 @@ pub fn to_hex(b: &[u8]) -> String {
 
 /// A string field of a JSON object, as hex bytes.
 pub fn hx(v: &serde_json::Value, key: &str) -> Vec<u8> {
-    hex(v[key].as_str().unwrap_or_else(|| panic!("missing hex field {key}")))
+    hex(v[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing hex field {key}")))
 }

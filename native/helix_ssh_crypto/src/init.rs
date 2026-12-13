@@ -11,7 +11,15 @@ use std::sync::OnceLock;
 static VERDICT: OnceLock<Result<(), Error>> = OnceLock::new();
 
 /// Names of the KATs `run_kats` performs, in order (checked by a test).
-pub const KATS: &[&str] = &["aes128-ctr", "aes256-ctr", "hmac-sha256", "hmac-sha512", "sha256", "sha384", "sha512"];
+pub const KATS: &[&str] = &[
+    "aes128-ctr",
+    "aes256-ctr",
+    "hmac-sha256",
+    "hmac-sha512",
+    "sha256",
+    "sha384",
+    "sha512",
+];
 
 pub fn init() -> Result<(), Error> {
     *VERDICT.get_or_init(|| boundary(run_kats).map_err(|_| Error::Internal))
@@ -39,14 +47,20 @@ pub(crate) fn unhex(s: &str) -> Result<Vec<u8>, Error> {
 }
 
 fn expect(got: &[u8], want_hex: &str) -> Result<(), Error> {
-    if got == unhex(want_hex)?.as_slice() { Ok(()) } else { Err(Error::Internal) }
+    if got == unhex(want_hex)?.as_slice() {
+        Ok(())
+    } else {
+        Err(Error::Internal)
+    }
 }
 
 fn kat_ctr(key: &str, want: &str) -> Result<(), Error> {
     // NIST SP 800-38A F.5.1 / F.5.5, first block.
     let ctr = Ctr::new(&unhex(key)?)?;
     let iv = u128::from_be_bytes(
-        unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")?.try_into().map_err(|_| Error::Internal)?,
+        unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")?
+            .try_into()
+            .map_err(|_| Error::Internal)?,
     );
     let mut buf = unhex("6bc1bee22e409f96e93d7e117393172a")?;
     ctr.apply(iv, &mut buf)?;
@@ -67,17 +81,26 @@ fn kat_sha(alg: &'static digest::Algorithm, want: &str) -> Result<(), Error> {
 }
 
 fn run_kats() -> Result<(), Error> {
-    kat_ctr("2b7e151628aed2a6abf7158809cf4f3c", "874d6191b620e3261bef6864990db6ce")?;
+    kat_ctr(
+        "2b7e151628aed2a6abf7158809cf4f3c",
+        "874d6191b620e3261bef6864990db6ce",
+    )?;
     kat_ctr(
         "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
         "601ec313775789a5b7a7f504bbf3d228",
     )?;
-    kat_hmac(hmac::HMAC_SHA256, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")?;
+    kat_hmac(
+        hmac::HMAC_SHA256,
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+    )?;
     kat_hmac(
         hmac::HMAC_SHA512,
         "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737",
     )?;
-    kat_sha(&digest::SHA256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")?;
+    kat_sha(
+        &digest::SHA256,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    )?;
     kat_sha(
         &digest::SHA384,
         "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
