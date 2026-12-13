@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_kex.dart';
 import 'package:dartssh2/src/utils/bigint.dart';
 import 'package:dartssh2/src/utils/list.dart';
@@ -47,6 +48,11 @@ class SSHKexDH implements SSHKex {
 
   /// Compute the shared secret K
   BigInt computeSecret(BigInt f) {
+    // RFC 4253 §8: f outside [1, p-1] MUST NOT be accepted. 1 and p-1 are
+    // rejected too: they force K into {1, p-1} whatever x is.
+    if (f <= BigInt.one || f >= p - BigInt.one) {
+      throw SSHHandshakeError('dh: server public value out of range');
+    }
     return f.modPow(x, p);
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:dartssh2/src/kex/kex_dh.dart';
+import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/utils/bigint.dart';
 import 'package:test/test.dart';
 
@@ -56,6 +57,33 @@ void main() {
 
       final computedSecret = kex.computeSecret(f);
       expect(computedSecret, equals(isA<BigInt>()));
+    });
+
+    group('FT6 f range (RFC 4253 §8)', () {
+      final groups = {
+        'group1': SSHKexDH.group1,
+        'group14': SSHKexDH.group14,
+      };
+      for (final entry in groups.entries) {
+        final kex = entry.value();
+        final p = kex.p;
+        final rejected = {
+          '0': BigInt.zero,
+          '1': BigInt.one,
+          'p-1': p - BigInt.one,
+          'p': p,
+        };
+        for (final f in rejected.entries) {
+          test('${entry.key} rejects f = ${f.key}', () {
+            expect(() => kex.computeSecret(f.value),
+                throwsA(isA<SSHHandshakeError>()));
+          });
+        }
+        test('${entry.key} accepts f = 2 and f = p-2', () {
+          expect(kex.computeSecret(BigInt.two), isA<BigInt>());
+          expect(kex.computeSecret(p - BigInt.two), isA<BigInt>());
+        });
+      }
     });
   });
 }
