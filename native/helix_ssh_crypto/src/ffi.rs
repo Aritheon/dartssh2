@@ -87,10 +87,10 @@ fn disjoint(a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> Result<()
 /// # Safety
 /// `p` must be NULL or valid for a write of one `T`.
 unsafe fn put<T>(p: *mut T, v: T) -> Result<(), Error> {
-    if p.is_null() {
+    if p.is_null() || !p.is_aligned() {
         return Err(Error::Arg);
     }
-    // SAFETY: non-null and, by the header contract, valid for one write of T.
+    // SAFETY: non-null, aligned and, by the header contract, valid for one write of T.
     unsafe { p.write(v) };
     Ok(())
 }
@@ -100,6 +100,9 @@ unsafe fn put<T>(p: *mut T, v: T) -> Result<(), Error> {
 /// # Safety
 /// `p` must be NULL or a live pointer returned by this library and not yet freed.
 unsafe fn handle<'a, T>(p: *mut T) -> Result<&'a mut T, Error> {
+    if !p.is_aligned() {
+        return Err(Error::Arg);
+    }
     // SAFETY: the caller passes a live handle (header contract) or NULL, which `as_mut` maps to None.
     unsafe { p.as_mut() }.ok_or(Error::Arg)
 }
@@ -130,7 +133,6 @@ pub extern "C" fn hsc_abi_version() -> u32 {
     HSC_ABI_VERSION
 }
 
-#[unsafe(no_mangle)]
 fn kex_out(
     made: Result<(crate::kex::Kex, Vec<u8>), Error>,
     out: *mut *mut HscKex,
@@ -198,8 +200,8 @@ pub extern "C" fn hsc_kex_finish(
                 output(h_out, cap)?,
             )
         };
-        if cap < HSC_HASH_MAX {
-            return Err(Error::Arg);
+        if cap < h.get()?.hash_len() {
+            return Err(Error::Arg); // checked before finish consumes the kex
         }
         let hash = h.call(|kex| kex.finish(sp, pre))?;
         out.get_mut(..hash.len())
@@ -224,7 +226,7 @@ pub extern "C" fn hsc_kex_derive(
     rx: *mut *mut HscDir,
 ) -> i32 {
     code(boundary(|| {
-        if tx.is_null() || rx.is_null() {
+        if tx.is_null() || rx.is_null() || tx == rx {
             return Err(Error::Arg);
         }
         // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.

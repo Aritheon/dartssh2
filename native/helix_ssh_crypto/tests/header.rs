@@ -55,3 +55,30 @@ fn abi_version_is_1() {
     assert_eq!(helix_ssh_crypto::ffi::hsc_abi_version(), 1);
     assert!(HEADER.contains("#define HSC_ABI_VERSION 1u"));
 }
+
+/// Every `no_mangle` item is a declared ABI function, and every declared function is exported:
+/// a stray `#[unsafe(no_mangle)]` on a helper would put an undeclared symbol in the frozen ABI.
+#[test]
+fn no_mangle_items_are_exactly_the_declared_exports() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ffi.rs")).unwrap();
+    let lines: Vec<&str> = src.lines().map(str::trim).collect();
+    let mut found = BTreeSet::new();
+    for (i, l) in lines.iter().enumerate() {
+        if l.contains("no_mangle") && !l.starts_with("//") {
+            let item = lines[i + 1..]
+                .iter()
+                .find(|l| !l.starts_with("#["))
+                .unwrap();
+            let name = item
+                .strip_prefix("pub extern \"C\" fn ")
+                .unwrap_or_else(|| panic!("no_mangle on a non-ABI item: {item}"));
+            found.insert(name.split('(').next().unwrap().to_string());
+        }
+    }
+    let declared: BTreeSet<String> = EXPORTS
+        .iter()
+        .chain(TEST_EXPORTS)
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(found, declared);
+}

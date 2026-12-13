@@ -124,12 +124,11 @@ impl Dir {
     }
 
     fn check_len(&self, packet_len: usize) -> Result<(), Error> {
+        if packet_len > HSC_RECV_PACKET_MAX {
+            return Err(Error::Packet); // before any arithmetic on it (32-bit usize)
+        }
         let aligned = if self.etm { packet_len } else { 4 + packet_len };
-        if packet_len > HSC_RECV_PACKET_MAX
-            || aligned % BLOCK != 0
-            || aligned < BLOCK
-            || packet_len < 12
-        {
+        if aligned % BLOCK != 0 || aligned < BLOCK || packet_len < 12 {
             return Err(Error::Packet);
         }
         Ok(())
