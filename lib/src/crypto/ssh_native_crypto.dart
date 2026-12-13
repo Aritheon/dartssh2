@@ -317,7 +317,7 @@ bool nativeVerify(
         return false;
       }
     default:
-      throw SSHAlgorithmUnsupportedError('host key');
+      throw SSHAlgorithmUnsupportedError('hostkey');
   }
   SshNativeCrypto.ensureReady();
   final code = hscVerify(

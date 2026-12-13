@@ -271,5 +271,24 @@ void main() {
       ).encode();
       expect(nativeVerify(SSHHostkeyType.ecdsa256, pub, sig, msg), isFalse);
     });
+
+    // m4: one category spelling everywhere, as _preflight and SSHAlgorithms.
+    test('an RSA host key -> SSHAlgorithmUnsupportedError("hostkey")', () {
+      expect(
+        () => nativeVerify(
+          SSHHostkeyType.rsaSha256,
+          Uint8List(0),
+          Uint8List(0),
+          Uint8List(32),
+        ),
+        throwsA(
+          isA<SSHAlgorithmUnsupportedError>().having(
+            (e) => e.category,
+            'category',
+            'hostkey',
+          ),
+        ),
+      );
+    });
   });
 }

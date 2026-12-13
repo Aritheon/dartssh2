@@ -155,8 +155,8 @@ class SSHKeyRejectedError with SSHMessageError implements SSHError {
       : 'Private key rejected';
 }
 
-/// None of the caller's algorithms in one category ([category], e.g.
-/// `'cipher'`) is implemented by the native library. Thrown at construction,
+/// None of the caller's algorithms in one category ([category]: `'kex'`,
+/// `'hostkey'`, `'cipher'` or `'mac'`, as the SSHAlgorithms fields) is implemented by the native library. Thrown at construction,
 /// before any connection attempt.
 class SSHAlgorithmUnsupportedError with SSHMessageError implements SSHError {
   final String category;
