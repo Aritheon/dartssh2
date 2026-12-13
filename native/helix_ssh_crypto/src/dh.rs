@@ -6,7 +6,7 @@
 use crate::error::Error;
 use aws_lc_sys::{
     BIGNUM, BN_bin2bn, BN_bn2bin, BN_clear_free, BN_cmp, BN_free, BN_get_rfc3526_prime_2048,
-    BN_is_zero, BN_new, BN_num_bytes, BN_set_word, BN_sub_word, DH, DH_compute_key_padded, DH_free,
+    BN_is_zero, BN_num_bytes, BN_set_word, BN_sub_word, DH, DH_compute_key_padded, DH_free,
     DH_generate_key, DH_get0_pub_key, DH_new, DH_set0_key, DH_set0_pqg, DH_size,
 };
 use std::ptr::null_mut;

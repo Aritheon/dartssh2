@@ -266,9 +266,4 @@ impl Kex {
         let rx = dir(s2c, b'B', b'D', b'F')?;
         Ok((tx, rx))
     }
-
-    #[cfg(test)]
-    pub(crate) fn is_done(&self) -> bool {
-        matches!(self.state, State::Done)
-    }
 }

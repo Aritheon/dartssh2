@@ -25,9 +25,11 @@ against the GitHub tree API at that commit. Used by `native/helix_ssh_crypto/tes
 | `ECDSA-SigVer-FIPS186-5/internalProjection.json` | `7521f54eb13af746153abdfbc3665d9f69255ba1` | `45f9e9425e68b099d9c029e0e75ec04e9cc5943b60fa24cdb4d5af778f350b63` |
 | `ECDSA-SigGen-FIPS186-5/internalProjection.json` | `cb75d48da63a3d464704d46b6f21a7a93e190309` | `025a8ae9906d49e387d7c12fc8b721661797faf8ab39cef16ec8809d788a8a3d` |
 | `EDDSA-SigVer-1.0/internalProjection.json` | `f68f86e0f65c7fbfa92de795a616ebf9135eec4a` | `8556b9c48ef7ff209a9f866ed83e3c3881cfdd3c4c1ee1abe2602da69c1e97b0` |
-| `RSA-SigGen-FIPS186-5/internalProjection.json` | `bd805939bd7519ac8669738437d8d87b975afdc2` | `cce5b78db9c68a543c482a4c9a8f7336fcd1c625629322c81b7c8888ba67564b` |
 | `kdf-components-ssh-1.0/internalProjection.json` | `2fffad61bb9ce569d5e83c0c80bfea03ece0788b` | `f928607b3cc055acaf7d770a236636898d8c3d0e97a94f44adf5f8f536136a55` |
 
 Not included: `KAS-ECC-SSC-Sp800-56Ar3` and `KAS-FFC-SSC-Sp800-56Ar3` at this commit hold only Koblitz curves
 (K-233/283/409) and ffdhe2048/FB groups, none of which SSH negotiates here. ECDH correctness rests on Wycheproof's
 `ecdh_secp*_ecpoint_test.json` (valid cases carry the expected shared secret); DH group 14 on independent KATs.
+`RSA-SigGen-FIPS186-5` is not included either: its projection carries only n and e (no private key), so it
+cannot check a signer. RSA signing is checked against Wycheproof's `rsa_pkcs1_{2048,3072,4096}_sig_gen_test.json`,
+which carry the PKCS#8 key and the expected deterministic signature.
