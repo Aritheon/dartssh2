@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dartssh2/src/algorithm/ssh_cipher_type.dart';
@@ -212,6 +213,54 @@ class NativeDir implements Finalizable {
   Pointer<HscDir> get handle => _ptr == nullptr
       ? throw SSHStateError('Native packet direction used after free')
       : _ptr;
+
+  /// The whole wire packet for [payload]: one leaf call, no copies.
+  Uint8List seal(int seq, Uint8List payload) {
+    final d = handle;
+    final n = hscDirSealedLen(d, payload.length);
+    if (n == 0) throw StateError('Packet too large');
+    final out = Uint8List(n), len = Uint64List(1);
+    checkHsc(
+      hscDirSeal(
+        d,
+        seq,
+        payload.address,
+        payload.length,
+        out.address,
+        n,
+        len.address.cast<Size>(),
+      ),
+    );
+    return out;
+  }
+
+  /// packet_len from the head of a packet, or null until [head] holds 4
+  /// (EtM) or 16 (plain) bytes. Pure: call it again as more bytes arrive.
+  int? openLength(Uint8List head) {
+    if (head.length < (isEtm ? 4 : 16)) return null;
+    final len = Uint32List(1);
+    checkHsc(hscDirOpenLen(handle, head.address, head.length, len.address));
+    return len[0];
+  }
+
+  /// The payload of one whole packet ([wire] = 4 + packet_len + MAC).
+  Uint8List open(int seq, Uint8List wire) {
+    final d = handle;
+    final packetLen = wire.length - 4 - macLength;
+    final payload = Uint8List(max(0, packetLen - 5)), len = Uint64List(1);
+    checkHsc(
+      hscDirOpen(
+        d,
+        seq,
+        wire.address,
+        wire.length,
+        payload.address,
+        payload.length,
+        len.address.cast<Size>(),
+      ),
+    );
+    return Uint8List.sublistView(payload, 0, len[0]);
+  }
 
   /// Frees the direction (zeroizing its keys). Idempotent.
   void free() {

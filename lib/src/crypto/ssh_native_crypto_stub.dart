@@ -51,6 +51,12 @@ class NativeDir {
 
   bool get isEtm => throw _unavailable();
 
+  Uint8List seal(int seq, Uint8List payload) => throw _unavailable();
+
+  int? openLength(Uint8List head) => throw _unavailable();
+
+  Uint8List open(int seq, Uint8List wire) => throw _unavailable();
+
   void free() {}
 }
 

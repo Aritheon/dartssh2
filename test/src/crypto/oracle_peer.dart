@@ -33,12 +33,24 @@ class PipeSocket implements SSHSocket {
   final written = <Uint8List>[];
   var destroyed = false;
 
+  /// Above 0, each write reaches the peer in chunks of at most this size.
+  var chunkSize = 0;
+
+  /// Rewrites each write before it is recorded and delivered.
+  Uint8List Function(Uint8List bytes)? tamper;
+
   PipeSocket() {
     _out.stream.listen((data) {
-      final bytes = Uint8List.fromList(data);
+      var bytes = Uint8List.fromList(data);
+      bytes = tamper?.call(bytes) ?? bytes;
       written.add(bytes);
       final peer = _peer;
-      if (peer != null && !peer._in.isClosed) peer._in.add(bytes);
+      if (peer == null) return;
+      final step = chunkSize > 0 ? chunkSize : bytes.length;
+      for (var i = 0; i < bytes.length && !peer._in.isClosed; i += step) {
+        final end = i + step < bytes.length ? i + step : bytes.length;
+        peer._in.add(Uint8List.sublistView(bytes, i, end));
+      }
     });
   }
 

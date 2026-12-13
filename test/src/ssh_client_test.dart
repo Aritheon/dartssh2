@@ -25,7 +25,6 @@ void main() {
 
         var client = SSHClient(
           await SSHSocket.connect('test.rebex.net', 22),
-          debugDartCrypto: true,
           username: 'demo',
           onPasswordRequest: () => 'password',
           onVerifyHostKey: (type, fingerprint) {
@@ -51,7 +50,6 @@ void main() {
     test('onVerifyHostKey returning false aborts connection', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
-        debugDartCrypto: true,
         username: 'demo',
         onPasswordRequest: () => 'password',
         onVerifyHostKey: (type, fingerprint) {
@@ -120,7 +118,6 @@ void main() {
     test('throws SSHAuthFailError when public key is wrong', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
-        debugDartCrypto: true,
         username: 'demos',
         identities: await getTestKeyPairs(),
       );
@@ -136,7 +133,6 @@ void main() {
     test('throws SSHAuthFailError when all public keys are wrong', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
-        debugDartCrypto: true,
         username: 'bad-user',
         identities: [...await getTestKeyPairs(), ...await getTestKeyPairs()],
       );
@@ -154,7 +150,6 @@ void main() {
       () async {
         var client = SSHClient(
           await SSHSocket.connect('test.rebex.net', 22),
-          debugDartCrypto: true,
           username: 'demo',
           onPasswordRequest: () => 'bad-password',
           identities: await getTestKeyPairs(),
@@ -172,7 +167,6 @@ void main() {
     test('throws SSHAuthFailError when identity is empty', () async {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
-        debugDartCrypto: true,
         username: 'demo',
         identities: [],
       );
@@ -188,7 +182,6 @@ void main() {
     test('throws SSHAuthAbortError when the handshake is aborted', () async {
       var client = SSHClient(
         await SSHSocket.connect('bing.com', 443),
-        debugDartCrypto: true,
         username: 'root',
         onPasswordRequest: () => 'bad-password',
       );

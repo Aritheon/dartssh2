@@ -10,7 +10,6 @@ Future<SSHClient> getHoneypotClient({
 }) async {
   return SSHClient(
     await SSHSocket.connect('test.rebex.net', 22),
-    debugDartCrypto: true,
     username: 'demo',
     onPasswordRequest: () => 'password',
     algorithms: algorithms,
@@ -21,7 +20,6 @@ Future<SSHClient> getHoneypotClient({
 Future<SSHClient> getDenyingHoneypotClient() async {
   return SSHClient(
     await SSHSocket.connect('honeypot.terminal.studio', 2023),
-    debugDartCrypto: true,
     username: 'root',
     onPasswordRequest: () => 'random',
   );
@@ -31,7 +29,6 @@ Future<SSHClient> getDenyingHoneypotClient() async {
 Future<SSHClient> getTestClient() async {
   return SSHClient(
     await SSHSocket.connect('test.rebex.net', 22),
-    debugDartCrypto: true,
     username: 'demo',
     onPasswordRequest: () => 'password',
   );

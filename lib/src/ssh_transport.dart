@@ -345,8 +345,11 @@ class SSHTransport {
       return;
     }
 
-    if (_liveTx != null) {
-      throw StateError('native packet engine not wired (Task 3)');
+    final tx = _liveTx;
+    if (tx != null) {
+      socket.sink.add(tx.seal(_localPacketSN.value, data));
+      _localPacketSN.increase();
+      return;
     }
 
     // Check if encryption is enabled and if we have MAC types initialized
@@ -677,12 +680,21 @@ class SSHTransport {
   /// WITHOUT `packet length`, `padding length`, `padding` and `MAC`. Returns
   /// `null` if there is not enough data in the buffer to read the packet.
   Uint8List? _consumePacket() {
-    if (_liveRx != null) {
-      throw StateError('native packet engine not wired (Task 3)');
-    }
+    final rx = _liveRx;
+    if (rx != null) return _consumeNativePacket(rx);
     return (_decryptCipher == null && _remoteCipherKey == null)
         ? _consumeClearTextPacket()
         : _consumeEncryptedPacket();
+  }
+
+  /// Native receive: packet_len from the head (re-read on every chunk until
+  /// the whole packet is buffered), then one open call on a buffer view.
+  Uint8List? _consumeNativePacket(NativeDir rx) {
+    final packetLength = rx.openLength(_buffer.data);
+    if (packetLength == null) return null;
+    final total = 4 + packetLength + rx.macLength;
+    if (_buffer.length < total) return null;
+    return rx.open(_remotePacketSN.value, _buffer.consume(total));
   }
 
   /// Consumes and returns a single unencrypted packet payload from the buffer.
