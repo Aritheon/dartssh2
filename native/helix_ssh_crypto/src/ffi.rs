@@ -2,19 +2,21 @@
 //! pointer checks, `slice::from_raw_parts`, and `Box::into_raw` / `from_raw`. Every body runs
 //! inside `guard::boundary` (no panic crosses the boundary) and returns a status code.
 
+#![allow(clippy::not_unsafe_ptr_arg_deref)] // C ABI: pointer validity is the header's caller
+// contract, and every dereference goes through `input` / `output` / `handle` / `put`, which check NULL,
+// length and alignment first.
+
 use crate::consts::*;
 use crate::error::{Error, code};
 use crate::guard::{Handle, boundary};
 use crate::init;
 
-/// Opaque handle types of the header (`hsc_kex`, `hsc_dir`, `hsc_key`).
 /// `hsc_kex`.
 pub type HscKex = Handle<crate::kex::Kex>;
 /// `hsc_dir`.
 pub type HscDir = Handle<crate::packet::Dir>;
-pub struct HscKey {
-    _private: (),
-}
+/// `hsc_key`.
+pub type HscKey = Handle<crate::sig::Key>;
 
 /// Production symbols, exactly as declared in the header.
 pub const EXPORTS: &[&str] = &[
@@ -331,47 +333,81 @@ pub extern "C" fn hsc_dir_free(d: *mut HscDir) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_verify(
-    _alg: u32,
-    _pub_key: *const u8,
-    _pub_len: usize,
-    _sig: *const u8,
-    _sig_len: usize,
-    _msg: *const u8,
-    _msg_len: usize,
+    alg: u32,
+    pub_key: *const u8,
+    pub_len: usize,
+    sig: *const u8,
+    sig_len: usize,
+    msg: *const u8,
+    msg_len: usize,
 ) -> i32 {
     code(boundary(|| {
         init::ready()?;
-        Err(Error::Arg) // implemented in a later task
+        // SAFETY: checked by `input`; contract: each pointer valid for its stated length.
+        let (p, s, m) = unsafe {
+            (
+                input(pub_key, pub_len)?,
+                input(sig, sig_len)?,
+                input(msg, msg_len)?,
+            )
+        };
+        crate::sig::verify(alg, p, s, m)
     }))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_key_import(
-    _alg: u32,
-    _pkcs8: *const u8,
-    _len: usize,
-    _out: *mut *mut HscKey,
+    alg: u32,
+    pkcs8: *const u8,
+    len: usize,
+    out: *mut *mut HscKey,
 ) -> i32 {
     code(boundary(|| {
         init::ready()?;
-        Err(Error::Arg) // implemented in a later task
+        if out.is_null() {
+            return Err(Error::Arg);
+        }
+        // SAFETY: checked by `input`; contract: `len` readable bytes (copied, not kept).
+        let der = unsafe { input(pkcs8, len)? };
+        let key = crate::sig::Key::import(alg, der)?;
+        // SAFETY: checked non-null above.
+        unsafe { put(out, into_raw(Handle::new(key))) }
     }))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hsc_key_sign(
-    _key: *mut HscKey,
-    _msg: *const u8,
-    _len: usize,
-    _sig: *mut u8,
-    _cap: usize,
-    _sig_len: *mut usize,
+    key: *mut HscKey,
+    msg: *const u8,
+    len: usize,
+    sig: *mut u8,
+    cap: usize,
+    sig_len: *mut usize,
 ) -> i32 {
-    HSC_ERR_ARG
+    code(boundary(|| {
+        if sig_len.is_null() {
+            return Err(Error::Arg);
+        }
+        disjoint(msg, len, sig, cap)?;
+        // SAFETY: pointers checked by the helpers; contract: valid for the stated lengths.
+        let (h, m, out) = unsafe { (handle(key)?, input(msg, len)?, output(sig, cap)?) };
+        let s = h.call(|k| k.sign(m))?;
+        out.get_mut(..s.len())
+            .ok_or(Error::Arg)?
+            .copy_from_slice(&s);
+        // SAFETY: checked non-null above.
+        unsafe { put(sig_len, s.len()) }
+    }))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hsc_key_free(_key: *mut HscKey) {}
+pub extern "C" fn hsc_key_free(key: *mut HscKey) {
+    let _ = boundary(|| {
+        // SAFETY: NULL or a handle from hsc_key_import, freed once (header contract).
+        unsafe { free(key) };
+        Ok(())
+    });
+}
 
 #[cfg(feature = "test-vectors")]
 #[unsafe(no_mangle)]

@@ -58,6 +58,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::panic)] // the panic under test
     fn panic_returns_internal_then_poisoned() {
         let mut h = Handle::new(5u32);
         assert_eq!(h.call(|v| Ok(*v)), Ok(5));
@@ -69,6 +70,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::panic)] // the panic under test
     fn boundary_catches_panics_without_a_handle() {
         let r: Result<(), Error> = boundary(|| -> Result<(), Error> { panic!("boom") });
         assert_eq!(r, Err(Error::Internal));

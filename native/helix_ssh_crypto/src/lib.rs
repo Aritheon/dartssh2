@@ -19,4 +19,5 @@ pub mod init;
 pub mod kdf;
 pub mod kex;
 pub mod packet;
+pub mod sig;
 pub mod sym;

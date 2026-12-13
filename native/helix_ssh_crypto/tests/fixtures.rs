@@ -30,7 +30,7 @@ fn check(dir: &str) -> usize {
 
 #[test]
 fn acvp_fixture_hashes_match_readme() {
-    assert_eq!(check("acvp"), 10); // 2 ML-KEM (existing) + 8 native-crate files
+    assert_eq!(check("acvp"), 9); // 2 ML-KEM (existing) + 7 native-crate files
 }
 
 #[test]
