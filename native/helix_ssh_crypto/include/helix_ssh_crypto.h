@@ -12,7 +12,8 @@
 //   A NULL pointer is accepted only with a length of 0.
 // - Output parameters are written only when the call returns HSC_OK.
 // - Native code never keeps a caller pointer after the call returns.
-// - No function allocates on the per-packet path (hsc_dir_seal, hsc_dir_open_len, hsc_dir_open).
+// - The per-packet path (hsc_dir_seal, hsc_dir_open_len, hsc_dir_open) allocates no packet-sized
+//   buffer. aws-lc-rs allocates one small HMAC context per seal/open; AWS-LC cleanses it on free.
 // - hsc_*_free(NULL) is a no-op. Freeing zeroizes every secret the object holds.
 // - A Rust panic never crosses this boundary. It becomes HSC_ERR_INTERNAL and poisons the
 //   handle: every later call on that handle returns HSC_ERR_POISONED.
