@@ -34,7 +34,11 @@ class SSHKexX25519 implements SSHKexECDH {
     if (secret.fold<int>(0, (acc, b) => acc | b) == 0) {
       throw SSHHandshakeError('curve25519: invalid peer public key');
     }
-    return decodeBigIntWithSign(1, secret);
+    final k = decodeBigIntWithSign(1, secret);
+    // Best effort, as in kex_mlkem768x25519.dart: Dart cannot promise the GC
+    // kept no copy (FT11; the native swap fixes that).
+    secret.fillRange(0, secret.length, 0);
+    return k;
   }
 }
 
