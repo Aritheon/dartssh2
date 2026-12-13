@@ -73,8 +73,8 @@ void main() {
       test('rejects ${entry.key}', () {
         expect(
           () => SSHKexX25519().computeSecret(entry.value),
-          throwsA(isA<SSHHandshakeError>()
-              .having((e) => e.message, 'message', isNot(contains('0x')))),
+          throwsA(isA<SSHHandshakeError>().having((e) => e.message, 'message',
+              'curve25519: invalid peer public key')),
         );
       });
     }

@@ -75,8 +75,10 @@ void main() {
         };
         for (final f in rejected.entries) {
           test('${entry.key} rejects f = ${f.key}', () {
-            expect(() => kex.computeSecret(f.value),
-                throwsA(isA<SSHHandshakeError>()));
+            expect(
+                () => kex.computeSecret(f.value),
+                throwsA(isA<SSHHandshakeError>().having((e) => e.message,
+                    'message', 'dh: server public value out of range')));
           });
         }
         test('${entry.key} accepts f = 2 and f = p-2', () {

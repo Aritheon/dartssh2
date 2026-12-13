@@ -123,8 +123,8 @@ void main() {
         test('${entry.key} rejects ${b.key}', () {
           expect(
             () => kex.computeSecret(b.value),
-            throwsA(isA<SSHHandshakeError>()
-                .having((e) => e.message, 'message', isNot(contains('0x')))),
+            throwsA(isA<SSHHandshakeError>().having(
+                (e) => e.message, 'message', 'ecdh: invalid peer public key')),
           );
         });
       }
