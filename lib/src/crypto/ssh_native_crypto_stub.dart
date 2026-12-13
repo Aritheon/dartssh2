@@ -60,6 +60,11 @@ class NativeDir {
   void free() {}
 }
 
+Uint8List nativeSign(int alg, Uint8List pkcs8, Uint8List msg) {
+  pkcs8.fillRange(0, pkcs8.length, 0);
+  throw _unavailable();
+}
+
 bool nativeVerify(
   SSHHostkeyType type,
   Uint8List pub,

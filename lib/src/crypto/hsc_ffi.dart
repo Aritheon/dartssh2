@@ -35,11 +35,7 @@ const hscMacHmacSha512 = 2;
 const hscMacHmacSha256Etm = 3;
 const hscMacHmacSha512Etm = 4;
 
-const hscSigEd25519 = 1;
-const hscSigEcdsaP256 = 2;
-const hscSigEcdsaP384 = 3;
-const hscSigEcdsaP521 = 4;
-const hscSigRsaSha256 = 5;
+// hscSig* live in ssh_crypto.dart (web-safe: SSHKeyPair.sign names them).
 
 const hscKexPubMax = 1216;
 const hscHashMax = 64;

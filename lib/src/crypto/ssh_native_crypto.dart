@@ -324,3 +324,36 @@ bool nativeVerify(
   checkHsc(code);
   return true;
 }
+
+/// Signs [msg] with the PKCS#8 private key [pkcs8] (`HSC_SIG_*` [alg]):
+/// import, sign, free. Returns the raw signature (Ed25519 64 bytes, ECDSA
+/// fixed r||s, RSA modulus-length). [pkcs8] is zero-filled before this
+/// returns or throws, always. Key errors are [SSHKeyRejectedError].
+Uint8List nativeSign(int alg, Uint8List pkcs8, Uint8List msg) {
+  try {
+    SshNativeCrypto.ensureReady();
+    final out = Uint64List(1);
+    checkHsc(
+      hscKeyImport(alg, pkcs8.address, pkcs8.length, out.address.cast()),
+    );
+    final key = Pointer<HscKey>.fromAddress(out[0]);
+    try {
+      final sig = Uint8List(hscSigMax), len = Uint64List(1);
+      checkHsc(
+        hscKeySign(
+          key,
+          msg.address,
+          msg.length,
+          sig.address,
+          sig.length,
+          len.address.cast<Size>(),
+        ),
+      );
+      return Uint8List.fromList(Uint8List.sublistView(sig, 0, len[0]));
+    } finally {
+      hscKeyFree(key);
+    }
+  } finally {
+    pkcs8.fillRange(0, pkcs8.length, 0);
+  }
+}

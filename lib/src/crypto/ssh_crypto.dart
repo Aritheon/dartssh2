@@ -5,6 +5,14 @@ import 'package:dartssh2/src/ssh_errors.dart';
 export 'ssh_native_crypto_stub.dart'
     if (dart.library.ffi) 'ssh_native_crypto.dart';
 
+// HSC_SIG_* (helix_ssh_crypto.h), here rather than in hsc_ffi.dart so code
+// that also compiles for the web can name them.
+const hscSigEd25519 = 1;
+const hscSigEcdsaP256 = 2;
+const hscSigEcdsaP384 = 3;
+const hscSigEcdsaP521 = 4;
+const hscSigRsaSha256 = 5;
+
 /// Maps a helix_ssh_crypto result code to the fork's errors (CONTRACT.md §4).
 /// No error text carries key, MAC or packet bytes.
 void checkHsc(int code) {
