@@ -5,10 +5,37 @@
 
 use crate::error::Error;
 use aws_lc_sys::{
-    BIGNUM, BN_bin2bn, BN_bn2bin, BN_clear_free, BN_cmp, BN_free, BN_get_rfc3526_prime_2048,
-    BN_is_zero, BN_num_bytes, BN_set_word, BN_sub_word, DH, DH_compute_key_padded, DH_free,
-    DH_generate_key, DH_get0_pub_key, DH_new, DH_set0_key, DH_set0_pqg, DH_size,
+    BIGNUM, BN_bin2bn, BN_bn2bin, BN_clear_free, BN_cmp, BN_free, BN_is_zero, BN_num_bytes,
+    BN_set_word, BN_sub_word, DH,
 };
+use std::os::raw::c_int;
+
+// aws-lc-sys's portable ("universal") bindings, the ones it ships for iOS, the iOS simulator and
+// armv7/x86_64 Android, leave out the DH functions. Its full bindings exist only for a few targets,
+// and on the rest they would need bindgen plus cmake. The functions are compiled into its libcrypto
+// either way, under the symbol prefix of the exact aws-lc-sys version (pinned =0.48.0 in
+// Cargo.toml). After a version bump these fail at link time, not at run time.
+// SAFETY: the signatures match AWS-LC's include/openssl/dh.h and bn.h at that version.
+unsafe extern "C" {
+    #[link_name = "aws_lc_0_48_0_BN_get_rfc3526_prime_2048"]
+    fn BN_get_rfc3526_prime_2048(ret: *mut BIGNUM) -> *mut BIGNUM;
+    #[link_name = "aws_lc_0_48_0_DH_new"]
+    fn DH_new() -> *mut DH;
+    #[link_name = "aws_lc_0_48_0_DH_free"]
+    fn DH_free(dh: *mut DH);
+    #[link_name = "aws_lc_0_48_0_DH_set0_pqg"]
+    fn DH_set0_pqg(dh: *mut DH, p: *mut BIGNUM, q: *mut BIGNUM, g: *mut BIGNUM) -> c_int;
+    #[link_name = "aws_lc_0_48_0_DH_set0_key"]
+    fn DH_set0_key(dh: *mut DH, pub_key: *mut BIGNUM, priv_key: *mut BIGNUM) -> c_int;
+    #[link_name = "aws_lc_0_48_0_DH_generate_key"]
+    fn DH_generate_key(dh: *mut DH) -> c_int;
+    #[link_name = "aws_lc_0_48_0_DH_get0_pub_key"]
+    fn DH_get0_pub_key(dh: *const DH) -> *const BIGNUM;
+    #[link_name = "aws_lc_0_48_0_DH_size"]
+    fn DH_size(dh: *const DH) -> c_int;
+    #[link_name = "aws_lc_0_48_0_DH_compute_key_padded"]
+    fn DH_compute_key_padded(out: *mut u8, peers_key: *const BIGNUM, dh: *mut DH) -> c_int;
+}
 use std::ptr::null_mut;
 use zeroize::Zeroizing;
 
