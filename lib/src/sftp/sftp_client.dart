@@ -453,7 +453,24 @@ class SftpClient {
 
   void _handleData(SSHChannelData data) {
     _buffer.add(data.bytes);
-    _handlePackets();
+    try {
+      _handlePackets();
+    } catch (e, stackTrace) {
+      // A zero-length or truncated packet from the server made a decoder throw
+      // (RangeError...). Uncaught, it escaped the channel listener and left
+      // every pending request waiting forever. Fail them all with fixed text
+      // (the type only, never the bytes) and close the channel.
+      final error = SftpError('Malformed SFTP packet (${e.runtimeType})');
+      if (!_handshake.isCompleted) _handshake.completeError(error, stackTrace);
+      for (final waiter in _replyWaiters.values) {
+        waiter.completeError(error, stackTrace);
+      }
+      _replyWaiters.clear();
+      // Not _closeError: _done is never exposed, so an error on it could
+      // only ever be unhandled.
+      if (!_done.isCompleted) _done.complete();
+      _channel.destroy();
+    }
   }
 
   void _handlePackets() {

@@ -305,11 +305,9 @@ class SSHTransport {
       payloadToEncrypt[0] = adjustedPaddingLength; // Set padding length
       payloadToEncrypt.setRange(1, 1 + data.length, data); // Copy data
 
-      // Add random padding
-      for (var i = 0; i < adjustedPaddingLength; i++) {
-        payloadToEncrypt[1 + data.length + i] =
-            (DateTime.now().microsecondsSinceEpoch + i) & 0xFF;
-      }
+      // Add random padding (RFC 4253 §6)
+      payloadToEncrypt.setRange(
+          1 + data.length, packetLength, randomBytes(adjustedPaddingLength));
 
       // Verify that the payload length is a multiple of the block size
       if (payloadToEncrypt.length % blockSize != 0) {
@@ -379,10 +377,8 @@ class SSHTransport {
       ..[0] = paddingLength
       ..setRange(1, 1 + data.length, data);
 
-    for (var i = 0; i < paddingLength; i++) {
-      plaintext[1 + data.length + i] =
-          (DateTime.now().microsecondsSinceEpoch + i) & 0xff;
-    }
+    plaintext.setRange(
+        1 + data.length, packetLength, randomBytes(paddingLength));
 
     final encrypted = _processAead(
       key: _localCipherKey!,
@@ -429,7 +425,7 @@ class SSHTransport {
   /// XORs or appends the sequence number to the IV as specified by the cipher.
   Uint8List _nonceForSequence(Uint8List iv, int sequence) {
     if (iv.length != 12) {
-      throw ArgumentError.value(iv, 'iv', 'AEAD IV must be 12 bytes long');
+      throw ArgumentError('AEAD IV must be 12 bytes long'); // no IV bytes
     }
 
     final nonce = Uint8List.fromList(iv);
@@ -477,8 +473,13 @@ class SSHTransport {
       _processData();
     } on SSHError catch (e, stackTrace) {
       closeWithError(e, stackTrace);
-    } catch (e) {
-      rethrow;
+    } catch (e, stackTrace) {
+      // Peer bytes that break a decoder (RangeError, FormatException, a
+      // plain Exception from a key parser...) must still close the transport
+      // and reach `done`; rethrowing left `done` pending and the socket open.
+      // Fixed text: the type only, never the bytes.
+      closeWithError(
+          SSHPacketError('Malformed packet (${e.runtimeType})'), stackTrace);
     }
   }
 
@@ -798,7 +799,9 @@ class SSHTransport {
       {bool isEncrypted = false}) {
     final macSize = _remoteMac!.macSize;
     if (actualMac.length != macSize) {
-      throw ArgumentError.value(actualMac, 'mac', 'Invalid MAC size');
+      // Fixed text: no MAC bytes (ArgumentError.value carried them as
+      // invalidValue), and an SSHError so the transport closes with it.
+      throw SSHPacketError('Invalid MAC size');
     }
 
     final macType = isClient ? _serverMacType! : _clientMacType!;
@@ -820,10 +823,10 @@ class SSHTransport {
 
     final expectedMac = _remoteMac!.finish();
 
-    if (!expectedMac.equals(actualMac)) {
-      throw SSHPacketError(
-        'MAC mismatch, expected: $expectedMac, actual: $actualMac',
-      );
+    if (!constantTimeEquals(expectedMac, actualMac)) {
+      // No MAC bytes: the expected one is a MAC of attacker-chosen data under
+      // the session key, and this text reaches logs and exception messages.
+      throw SSHPacketError('MAC mismatch');
     }
   }
 
@@ -1297,13 +1300,31 @@ class SSHTransport {
           closeWithError(SSHHostkeyError('Hostkey verification failed'));
         } else {
           _hostkeyVerified = true;
-          _sendNewKeys();
-          _applyLocalKeys();
+          try {
+            _sendNewKeys();
+            _applyLocalKeys();
+          } catch (e, stackTrace) {
+            // Outside _onSocketData's guard (async continuation): close here.
+            closeWithError(
+                e is SSHError
+                    ? e
+                    : SSHHandshakeError(
+                        'Key exchange failed (${e.runtimeType})'),
+                stackTrace);
+            return;
+          }
           onReady?.call();
         }
       },
-      onError: (error) {
-        closeWithError(error);
+      onError: (Object error, StackTrace stackTrace) {
+        // A non-SSHError from the app's verifier made closeWithError's own
+        // parameter check throw here, leaving done pending. Fixed text: the
+        // verifier's message may hold anything.
+        closeWithError(
+            error is SSHError
+                ? error
+                : SSHHostkeyError('Hostkey verification failed'),
+            stackTrace);
       },
     );
   }

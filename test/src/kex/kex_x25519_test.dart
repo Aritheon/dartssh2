@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:dartssh2/src/kex/kex_x25519.dart';
+import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -40,12 +41,17 @@ void main() {
       expect(sharedSecret, equals(remoteSharedSecret));
     });
 
-    test('should handle invalid public key length in computeSecret', () {
-      final invalidPublicKey = Uint8List(31); // Invalid length
-
-      expect(() => kex.computeSecret(invalidPublicKey),
-          throwsA(isA<ArgumentError>()));
-    });
+    // FT5b: a wrong-length server key is a handshake failure. An
+    // ArgumentError is not an SSHError and escaped the socket listener.
+    for (final length in [0, 31, 33]) {
+      test('rejects a $length-byte peer key as a handshake error', () {
+        expect(
+          () => kex.computeSecret(Uint8List(length)),
+          throwsA(isA<SSHHandshakeError>().having((e) => e.message, 'message',
+              'curve25519 reply must be 32 bytes, got $length')),
+        );
+      });
+    }
 
     test('should handle valid inputs for scalar multiplication indirectly', () {
       // This test is intended to indirectly verify the behavior of scalar multiplication
@@ -60,5 +66,22 @@ void main() {
       expect(validSharedSecret, isNotNull);
       expect(validSharedSecret.bitLength, greaterThan(0));
     });
+  });
+
+  group('FT4 low-order peer keys (RFC 8731 §3)', () {
+    // u = 0 and u = 1 both give an all-zero shared secret.
+    final lowOrder = {
+      'u=0': Uint8List(32),
+      'u=1': Uint8List(32)..[0] = 1,
+    };
+    for (final entry in lowOrder.entries) {
+      test('rejects ${entry.key}', () {
+        expect(
+          () => SSHKexX25519().computeSecret(entry.value),
+          throwsA(isA<SSHHandshakeError>().having((e) => e.message, 'message',
+              'curve25519: invalid peer public key')),
+        );
+      });
+    }
   });
 }

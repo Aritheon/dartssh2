@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_kex.dart';
 import 'package:dartssh2/src/utils/bigint.dart';
 import 'package:dartssh2/src/utils/list.dart';
@@ -20,8 +21,24 @@ class SSHKexX25519 implements SSHKexECDH {
 
   @override
   BigInt computeSecret(Uint8List remotePublicKey) {
+    // Same check as the hybrid kex: a malformed reply is a handshake error
+    // (an ArgumentError from scalseMult would escape the socket listener).
+    if (remotePublicKey.length != _ScalarMult.groupElementLength) {
+      throw SSHHandshakeError(
+        'curve25519 reply must be ${_ScalarMult.groupElementLength} bytes, '
+        'got ${remotePublicKey.length}',
+      );
+    }
     final secret = _ScalarMult.scalseMult(privateKey, remotePublicKey);
-    return decodeBigIntWithSign(1, secret);
+    // RFC 8731 §3: a low-order peer key gives an all-zero secret; abort.
+    if (secret.fold<int>(0, (acc, b) => acc | b) == 0) {
+      throw SSHHandshakeError('curve25519: invalid peer public key');
+    }
+    final k = decodeBigIntWithSign(1, secret);
+    // Best effort, as in kex_mlkem768x25519.dart: Dart cannot promise the GC
+    // kept no copy (FT11; the native swap fixes that).
+    secret.fillRange(0, secret.length, 0);
+    return k;
   }
 }
 
