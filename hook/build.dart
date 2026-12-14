@@ -62,6 +62,18 @@ void main(List<String> args) async {
       dirExists: dirExists,
       resolveLinks: (p) => File(p).resolveSymbolicLinksSync(),
     );
+    // Q1: before anything else invokes rustup. cwd is the rustup home, not
+    // the crate, so even an old rustup has no toolchain file to act on here.
+    final rustup =
+        '${env['CARGO_HOME']}${Platform.pathSeparator}bin'
+        '${Platform.pathSeparator}rustup${Platform.isWindows ? '.exe' : ''}';
+    final version = Process.runSync(
+      rustup,
+      ['--version'],
+      workingDirectory: env['RUSTUP_HOME'],
+      environment: env,
+    );
+    checkRustupVersion('${version.stdout}');
     final code = input.config.code;
     requireRustTarget(
       rustupHome: env['RUSTUP_HOME']!,

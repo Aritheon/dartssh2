@@ -89,6 +89,30 @@ void requireRustTarget({
   }
 }
 
+/// Throws [StateError] unless `rustup --version` stdout ([versionOutput])
+/// names rustup 1.28.0 or newer: older rustup ignores RUSTUP_AUTO_INSTALL=0
+/// and would download a missing toolchain or component.
+void checkRustupVersion(String versionOutput) {
+  final m = RegExp(
+    r'^rustup (\d+)\.(\d+)\.(\d+)',
+    multiLine: true,
+  ).firstMatch(versionOutput);
+  final found = m == null
+      ? null
+      : [for (var i = 1; i <= 3; i++) int.parse(m.group(i)!)];
+  // >= 1.28.0: the minimum's patch is 0, so major and minor decide.
+  final ok =
+      found != null && (found[0] > 1 || (found[0] == 1 && found[1] >= 28));
+  if (!ok) {
+    throw StateError(
+      'helix_ssh_crypto: rustup ${found?.join('.') ?? 'of unknown version '
+              '("${versionOutput.trim()}")'} does not meet the 1.28.0 minimum: '
+      'older rustup ignores RUSTUP_AUTO_INSTALL=0 and could download '
+      'toolchains during the build. Update it with: rustup self update',
+    );
+  }
+}
+
 String _parent(String path, String sep) =>
     path.substring(0, path.lastIndexOf(sep));
 

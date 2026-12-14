@@ -221,4 +221,65 @@ void main() {
     expect('${r.stderr}', contains('not installed'));
     expect(Directory('${empty.path}/toolchains').existsSync(), isFalse);
   });
+
+  // Q1: rustup older than 1.28 ignores RUSTUP_AUTO_INSTALL=0, so the hook
+  // refuses it before anything else invokes rustup.
+  group('checkRustupVersion', () {
+    test('1.29.3 passes', () {
+      checkRustupVersion('rustup 1.29.3 (edbc831ce 2026-11-02)\n');
+    });
+    test('1.28.0 passes', () {
+      checkRustupVersion('rustup 1.28.0 (a8e4f5c64 2025-03-04)');
+    });
+    test('1.27.1: error names the version, the minimum and the fix', () {
+      expect(
+        () => checkRustupVersion('rustup 1.27.1 (54dd3d00f 2024-04-24)'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('1.27.1'),
+              contains('1.28.0'),
+              contains('rustup self update'),
+            ),
+          ),
+        ),
+      );
+    });
+    test('unparsable output is refused', () {
+      expect(
+        () => checkRustupVersion('error: something else'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('rustup self update'),
+          ),
+        ),
+      );
+    });
+    test('the real rustup on this machine passes', () async {
+      final rustup = '${Platform.environment['HOME']}/.cargo/bin/rustup';
+      final real = File('/Users/shailsharaff/.cargo/bin/rustup');
+      final exe = File(rustup).existsSync() ? rustup : real.path;
+      if (!File(exe).existsSync()) {
+        markTestSkipped('rustup not installed');
+        return;
+      }
+      final cargoHome = File(exe).parent.parent.path;
+      final r = await Process.run(
+        exe,
+        ['--version'],
+        workingDirectory: Directory.systemTemp.path,
+        environment: {
+          'RUSTUP_HOME': '${Directory(cargoHome).parent.path}/.rustup',
+          'CARGO_HOME': cargoHome,
+          'RUSTUP_AUTO_INSTALL': '0',
+        },
+      );
+      expect(r.exitCode, 0);
+      checkRustupVersion('${r.stdout}');
+    });
+  });
 }
