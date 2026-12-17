@@ -31,19 +31,29 @@ class SftpClient {
   final SSHPrintHandler? printTrace;
 
   SftpClient(this._channel, {this.printDebug, this.printTrace}) {
+    // The handshake may fail on shutdown with nobody awaiting it (sftp() does
+    // not); keep that from surfacing as an unhandled error. Real listeners
+    // still receive it.
+    _handshake.future.ignore();
     _startHandshake();
-    _channel.stream.listen(_handleData);
+    _channel.stream.listen(
+      _handleData,
+      onDone: () => _shutdown(SftpAbortError('Connection closed')),
+      onError: _closeError,
+    );
   }
 
   final _buffer = ChunkBuffer();
 
   final _handshake = Completer<SftpHandsake>();
 
-  final _done = Completer<void>();
-
   final _requestId = SftpRequestId();
 
   final _replyWaiters = <int, Completer<SftpResponsePacket>>{};
+
+  /// Set once the session has ended (close, channel done/error, malformed
+  /// packet); later requests fail with it instead of waiting forever.
+  Object? _closedError;
 
   /// The handshake information received from the server.
   Future<SftpHandsake> get handshake => _handshake.future;
@@ -205,21 +215,22 @@ class SftpClient {
   }
 
   /// Close the sftp session.
-  void close() {
-    for (var waiter in _replyWaiters.values) {
-      waiter.completeError(SftpAbortError("Connection closed"));
-    }
-    _replyWaiters.clear();
-    _done.complete();
-  }
+  void close() => _shutdown(SftpAbortError('Connection closed'));
 
-  void _closeError(Object error, [StackTrace? stackTrace]) {
+  void _closeError(Object error, [StackTrace? stackTrace]) =>
+      _shutdown(error, stackTrace);
+
+  /// Ends the session once: fails an incomplete handshake and every pending
+  /// request with [error]. Later calls are no-ops.
+  void _shutdown(Object error, [StackTrace? stackTrace]) {
+    if (_closedError != null) return;
+    _closedError = error;
     stackTrace ??= StackTrace.current;
-    for (var waiter in _replyWaiters.values) {
+    if (!_handshake.isCompleted) _handshake.completeError(error, stackTrace);
+    for (final waiter in _replyWaiters.values) {
       waiter.completeError(error, stackTrace);
     }
     _replyWaiters.clear();
-    _done.completeError(error, stackTrace);
   }
 
   void _startHandshake() {
@@ -251,6 +262,7 @@ class SftpClient {
   }
 
   void _sendPacket(SftpPacket packet) {
+    if (_closedError != null) return; // _waitReply fails the request
     printTrace?.call('-> $_channel: $packet');
     final data = packet.encode();
     final writer = SSHMessageWriter();
@@ -435,6 +447,8 @@ class SftpClient {
   }
 
   Future<SftpResponsePacket> _waitReply(int requestId) {
+    final closedError = _closedError;
+    if (closedError != null) return Future.error(closedError);
     final completer = Completer<SftpResponsePacket>();
     _replyWaiters[requestId] = completer;
     return completer.future;
@@ -460,15 +474,10 @@ class SftpClient {
       // (RangeError...). Uncaught, it escaped the channel listener and left
       // every pending request waiting forever. Fail them all with fixed text
       // (the type only, never the bytes) and close the channel.
-      final error = SftpError('Malformed SFTP packet (${e.runtimeType})');
-      if (!_handshake.isCompleted) _handshake.completeError(error, stackTrace);
-      for (final waiter in _replyWaiters.values) {
-        waiter.completeError(error, stackTrace);
-      }
-      _replyWaiters.clear();
-      // Not _closeError: _done is never exposed, so an error on it could
-      // only ever be unhandled.
-      if (!_done.isCompleted) _done.complete();
+      _shutdown(
+        SftpError('Malformed SFTP packet (${e.runtimeType})'),
+        stackTrace,
+      );
       _channel.destroy();
     }
   }
@@ -515,9 +524,7 @@ class SftpClient {
       return _handshake.complete(handshake);
     }
 
-    final error = SftpError('Version mismatch: ${packet.version}');
-    _handshake.completeError(error, StackTrace.current);
-    _closeError(error);
+    _closeError(SftpError('Version mismatch: ${packet.version}'));
   }
 
   void _handleStatusPacket(Uint8List payload) {

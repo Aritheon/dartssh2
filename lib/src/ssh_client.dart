@@ -11,6 +11,7 @@ import 'package:dartssh2/src/ssh_channel.dart';
 import 'package:dartssh2/src/ssh_channel_id.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_forward.dart';
+import 'package:dartssh2/src/ssh_hostkey.dart';
 import 'package:dartssh2/src/ssh_keepalive.dart';
 import 'package:dartssh2/src/ssh_key_pair.dart';
 import 'package:dartssh2/src/ssh_session.dart';
@@ -28,13 +29,12 @@ import 'package:meta/meta.dart';
 /// https://datatracker.ietf.org/doc/html/rfc4252#section-8
 typedef SSHPasswordRequestHandler = FutureOr<String?> Function();
 
-typedef SSHChangePasswordRequestHandler = FutureOr<SSHChangePasswordResponse?>
-    Function(String prompt);
+typedef SSHChangePasswordRequestHandler =
+    FutureOr<SSHChangePasswordResponse?> Function(String prompt);
 
 /// https://datatracker.ietf.org/doc/html/rfc4256#section-3.3
-typedef SSHUserInfoRequestHandler = FutureOr<List<String>?> Function(
-  SSHUserInfoRequest request,
-);
+typedef SSHUserInfoRequestHandler =
+    FutureOr<List<String>?> Function(SSHUserInfoRequest request);
 
 /// https://datatracker.ietf.org/doc/html/rfc4252#section-5.4
 typedef SSHUserauthBannerHandler = void Function(String banner);
@@ -218,6 +218,10 @@ class SSHClient {
     this.agentHandler,
     this.keepAliveInterval = const Duration(seconds: 10),
     this.disableHostkeyVerification = false,
+
+    /// Test-only: run on the Dart crypto oracle instead of helix_ssh_crypto.
+    /// Throws [StateError] when asserts are off (see [SSHTransport]).
+    bool debugDartCrypto = false,
     String ident = 'DartSSH_2.0',
   }) : ident = _validateIdent(ident) {
     _transport = SSHTransport(
@@ -231,13 +235,13 @@ class SSHClient {
       onPacket: _handlePacket,
       disableHostkeyVerification: disableHostkeyVerification,
       version: ident,
+      debugDartCrypto: debugDartCrypto,
     );
 
     _transport.done.then(
       (_) => _handleTransportClosed(null),
-      onError: (e) => _handleTransportClosed(
-        e is SSHError ? e : SSHSocketError(e),
-      ),
+      onError: (e) =>
+          _handleTransportClosed(e is SSHError ? e : SSHSocketError(e)),
     );
 
     _authenticated.future.catchError(
@@ -251,11 +255,7 @@ class SSHClient {
 
   static String _validateIdent(String ident) {
     if (ident.isEmpty) {
-      throw ArgumentError.value(
-        ident,
-        'ident',
-        'must not be empty',
-      );
+      throw ArgumentError.value(ident, 'ident', 'must not be empty');
     }
 
     if (ident.contains('\r') || ident.contains('\n')) {
@@ -294,6 +294,11 @@ class SSHClient {
       : null;
 
   SSHAuthMethod? _currentAuthMethod;
+
+  /// The last identity skipped because it could not sign (for example RSA
+  /// under 2048 bits). Reported instead of a bare SSHAuthFailError when no
+  /// other identity or method logs in, so the caller can say why.
+  SSHKeyRejectedError? _rejectedKey;
 
   /// A [Future] that completes when the client has authenticated, or
   /// completes with an error if the client could not authenticate.
@@ -411,9 +416,7 @@ class SSHClient {
   /// remote side via a `direct-streamlocal@openssh.com` channel.
   ///
   /// This is the equivalent of `ssh -L localPort:remoteSocketPath`.
-  Future<SSHForwardChannel> forwardLocalUnix(
-    String remoteSocketPath,
-  ) async {
+  Future<SSHForwardChannel> forwardLocalUnix(String remoteSocketPath) async {
     await _authenticated.future;
     final channelController = await _openForwardLocalUnixChannel(
       remoteSocketPath,
@@ -847,11 +850,13 @@ class SSHClient {
     final response = await onChangePasswordRequest!(message.prompt);
     if (response == null) return _tryNextAuthMethod();
 
-    _sendMessage(SSH_Message_Userauth_Request.newPassword(
-      user: username,
-      oldPassword: response.oldPassword,
-      newPassword: response.newPassword,
-    ));
+    _sendMessage(
+      SSH_Message_Userauth_Request.newPassword(
+        user: username,
+        oldPassword: response.oldPassword,
+        newPassword: response.newPassword,
+      ),
+    );
   }
 
   Future<void> _handleUserauthInfoRequest(Uint8List payload) async {
@@ -1056,11 +1061,7 @@ class SSHClient {
       remoteMaximumPacketSize: message.maximumPacketSize,
     );
 
-    SSHAgentChannel(
-      channelController.channel,
-      handler,
-      printDebug: printDebug,
-    );
+    SSHAgentChannel(channelController.channel, handler, printDebug: printDebug);
   }
 
   /// Finds a remote forward that matches the given host and port.
@@ -1183,7 +1184,7 @@ class SSHClient {
 
     if (_authMethodsLeft.isEmpty) {
       return _authenticated.completeError(
-        SSHAuthFailError('All authentication methods failed'),
+        _rejectedKey ?? SSHAuthFailError('All authentication methods failed'),
         StackTrace.current,
       );
     }
@@ -1234,13 +1235,23 @@ class SSHClient {
       publicKey: keyPair.toPublicKey().encode(),
     );
 
+    // Sign before anything is sent for this key: a key that cannot sign is
+    // skipped, like OpenSSH does, and the next identity or method is tried.
+    final SSHSignature signature;
+    try {
+      signature = keyPair.sign(challenge);
+    } on SSHKeyRejectedError catch (e) {
+      printDebug?.call('skipping identity ${keyPair.type}: $e');
+      _rejectedKey = e;
+      return _tryNextAuthMethod();
+    }
+
     _sendMessage(
       SSH_Message_Userauth_Request.publicKey(
         username: username,
         publicKeyAlgorithm: keyPair.type,
         publicKey: keyPair.toPublicKey().encode(),
-        signature: keyPair.sign(challenge).encode(),
-        // signature: null,
+        signature: signature.encode(),
       ),
     );
   }

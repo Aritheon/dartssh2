@@ -43,15 +43,13 @@ Future<List<SSHKeyPair>> getTestKeyPairs() async {
 ///
 /// The path is relative to the test/fixtures directory.
 String fixture(String path) {
-  return File('test/fixtures/$path')
-      .readAsStringSync()
-      .replaceAll('\r\n', '\n');
+  return File(
+    'test/fixtures/$path',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
 }
 
 /// Create a [SSH_Message_Channel_Close] message.
 Uint8List createChannelCloseMessage(int recipientChannel) {
-  final message = SSH_Message_Channel_Close(
-    recipientChannel: recipientChannel,
-  );
+  final message = SSH_Message_Channel_Close(recipientChannel: recipientChannel);
   return message.encode();
 }

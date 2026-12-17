@@ -1,0 +1,29 @@
+# cargo-deny policy for helix_ssh_crypto (spec §5.7, §8 R6). Run: cargo deny check
+
+[graph]
+all-features = true
+
+[advisories]
+# Any RustSec advisory (vulnerability, unmaintained, unsound, yanked) fails the check.
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+# Exactly what the tree needs (aws-lc-sys: ISC, Apache-2.0, MIT, BSD-3-Clause, MIT-0 alternatives;
+# unicode-ident: Unicode-3.0). Anything else fails.
+allow = ["Apache-2.0", "ISC", "MIT", "BSD-3-Clause", "MIT-0", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+# Two aws-lc-sys versions would link two AWS-LC copies (links = "aws_lc_<ver>"), and dh.rs binds the
+# aws_lc_0_48_0_* symbols of exactly one of them.
+deny = [{ crate = "aws-lc-sys", deny-multiple-versions = true }]
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

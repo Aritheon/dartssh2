@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:asn1lib/asn1lib.dart';
 import 'package:convert/convert.dart';
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dartssh2/src/crypto/pkcs8.dart';
+import 'package:dartssh2/src/crypto/ssh_crypto.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ed25519.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
@@ -15,7 +17,15 @@ import 'package:dartssh2/src/utils/bcrypt.dart';
 import 'package:dartssh2/src/utils/cipher_ext.dart';
 import 'package:dartssh2/src/utils/list.dart';
 import 'package:pinenacl/ed25519.dart' as ed25519;
+import 'package:meta/meta.dart';
 import 'package:pointycastle/export.dart';
+
+/// `-DDARTSSH2_DART_CRYPTO=true`: sign with today's Dart code (test oracle).
+/// Each site reads `_dartCrypto && _oracleOn()`: the const keeps the Dart
+/// signer tree-shaken without the define, and the guard throws a StateError
+/// with it when asserts are off (AOT), instead of signing in Dart.
+const _dartCrypto = bool.fromEnvironment('DARTSSH2_DART_CRYPTO');
+bool _oracleOn() => dartCryptoOracleGuard('-DDARTSSH2_DART_CRYPTO=true');
 
 abstract class SSHKeyPair {
   static List<SSHKeyPair> fromPem(String pemText, [String? passphrase]) {
@@ -102,9 +112,9 @@ class OpenSSHKeyPairs {
   OpenSSHKeyPairs.unencrypted({
     required this.publicKeys,
     required this.privateKeyBlob,
-  })  : cipherName = 'none',
-        kdfName = 'none',
-        kdfOptions = null;
+  }) : cipherName = 'none',
+       kdfName = 'none',
+       kdfOptions = null;
 
   factory OpenSSHKeyPairs.decode(Uint8List keyBlob) {
     final reader = SSHMessageReader(keyBlob);
@@ -280,7 +290,7 @@ class OpenSSHBcryptKdfOptions implements OpenSSHKdfOptions {
   }
 }
 
-abstract class OpenSSHKeyPair implements SSHKeyPair {
+abstract mixin class OpenSSHKeyPair implements SSHKeyPair {
   void writeTo(SSHMessageWriter writer);
 
   @override
@@ -349,14 +359,21 @@ class OpenSSHRsaKeyPair with OpenSSHKeyPair {
   }
 
   @override
-  SSHRsaSignature sign(Uint8List data) {
+  SSHRsaSignature sign(Uint8List data) => _dartCrypto && _oracleOn()
+      ? dartSign(data)
+      : SSHRsaSignature(
+          type,
+          nativeSign(hscSigRsaSha256, rsaPkcs8(n, e, d, p, q), data),
+        );
+
+  /// Today's Dart signer: the test oracle for [sign].
+  @visibleForTesting
+  SSHRsaSignature dartSign(Uint8List data) {
     final signer = RSASigner(SHA256Digest(), '0609608648016503040201');
 
     signer.init(
       true,
-      PrivateKeyParameter<RSAPrivateKey>(
-        RSAPrivateKey(n, d, p, q),
-      ),
+      PrivateKeyParameter<RSAPrivateKey>(RSAPrivateKey(n, d, p, q)),
     );
 
     return SSHRsaSignature(type, signer.generateSignature(data).bytes);
@@ -407,7 +424,19 @@ class OpenSSHEd25519KeyPair with OpenSSHKeyPair {
   }
 
   @override
-  SSHEd25519Signature sign(Uint8List data) {
+  SSHEd25519Signature sign(Uint8List data) => _dartCrypto && _oracleOn()
+      ? dartSign(data)
+      : SSHEd25519Signature(
+          nativeSign(
+            hscSigEd25519,
+            ed25519Pkcs8(Uint8List.sublistView(privateKey, 0, 32)),
+            data,
+          ),
+        );
+
+  /// Today's Dart signer: the test oracle for [sign].
+  @visibleForTesting
+  SSHEd25519Signature dartSign(Uint8List data) {
     final signer = ed25519.SigningKey.fromValidBytes(privateKey);
     return SSHEd25519Signature(signer.sign(data).asTypedList.sublist(0, 64));
   }
@@ -457,6 +486,24 @@ class OpenSSHEcdsaKeyPair with OpenSSHKeyPair {
 
   @override
   SSHEcdsaSignature sign(Uint8List data) {
+    if (_dartCrypto && _oracleOn()) return dartSign(data);
+    final (alg, field) = switch (curveId) {
+      'nistp256' => (hscSigEcdsaP256, 32),
+      'nistp384' => (hscSigEcdsaP384, 48),
+      'nistp521' => (hscSigEcdsaP521, 66),
+      _ => throw UnsupportedError('Unsupported curve: $curveId'),
+    };
+    final rs = nativeSign(alg, ecPkcs8(curveId, d, q), data);
+    return SSHEcdsaSignature(
+      type,
+      decodeBigIntWithSign(1, Uint8List.sublistView(rs, 0, field)),
+      decodeBigIntWithSign(1, Uint8List.sublistView(rs, field)),
+    );
+  }
+
+  /// Today's Dart signer: the test oracle for [sign].
+  @visibleForTesting
+  SSHEcdsaSignature dartSign(Uint8List data) {
     late Digest hash;
     late ECDomainParameters curve;
 
@@ -515,8 +562,9 @@ class RsaKeyPair {
   factory RsaKeyPair.decode(SSHPem pem) {
     final dekInfoHeader = pem.headers['DEK-Info'];
 
-    final dekInfo =
-        dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    final dekInfo = dekInfoHeader != null
+        ? RsaKeyPairDEKInfo.parse(dekInfoHeader)
+        : null;
 
     final keyBlob = pem.content;
 
@@ -558,8 +606,11 @@ class RsaKeyPair {
 
     final key = Uint8List.sublistView(kdfHash, 0, cipher.keySize);
 
-    final decryptCipher =
-        cipher.createCipher(key, dekInfo!.iv, forEncryption: false);
+    final decryptCipher = cipher.createCipher(
+      key,
+      dekInfo!.iv,
+      forEncryption: false,
+    );
 
     return decryptCipher.processAll(keyBlob);
   }
@@ -688,14 +739,21 @@ class RsaPrivateKey implements SSHKeyPair {
   }
 
   @override
-  SSHRsaSignature sign(Uint8List data) {
+  SSHRsaSignature sign(Uint8List data) => _dartCrypto && _oracleOn()
+      ? dartSign(data)
+      : SSHRsaSignature(
+          type,
+          nativeSign(hscSigRsaSha256, rsaPkcs8(n, e, d, p, q), data),
+        );
+
+  /// Today's Dart signer: the test oracle for [sign].
+  @visibleForTesting
+  SSHRsaSignature dartSign(Uint8List data) {
     final signer = RSASigner(SHA256Digest(), '0609608648016503040201');
 
     signer.init(
       true,
-      PrivateKeyParameter<RSAPrivateKey>(
-        RSAPrivateKey(n, d, p, q),
-      ),
+      PrivateKeyParameter<RSAPrivateKey>(RSAPrivateKey(n, d, p, q)),
     );
 
     return SSHRsaSignature(type, signer.generateSignature(data).bytes);
@@ -732,8 +790,9 @@ class EcKeyPair {
   factory EcKeyPair.decode(SSHPem pem) {
     final dekInfoHeader = pem.headers['DEK-Info'];
 
-    final dekInfo =
-        dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    final dekInfo = dekInfoHeader != null
+        ? RsaKeyPairDEKInfo.parse(dekInfoHeader)
+        : null;
 
     final keyBlob = pem.content;
 
@@ -744,9 +803,7 @@ class EcKeyPair {
 
   OpenSSHEcdsaKeyPair getPrivateKeys([String? passphrase]) {
     if (isEncrypted) {
-      throw UnsupportedError(
-        'Encrypted EC PRIVATE KEY is not supported yet',
-      );
+      throw UnsupportedError('Encrypted EC PRIVATE KEY is not supported yet');
     }
 
     if (passphrase != null) {
@@ -783,8 +840,10 @@ class EcKeyPair {
       }
     }
 
-    final curveId =
-        _inferCurveId(publicPoint?.length ?? 0, privateKeyOctets.length);
+    final curveId = _inferCurveId(
+      publicPoint?.length ?? 0,
+      privateKeyOctets.length,
+    );
     if (curveId == null) {
       throw UnsupportedError('Unsupported EC PRIVATE KEY curve');
     }

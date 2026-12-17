@@ -1,5 +1,5 @@
 @Tags(['integration'])
-library ssh_client_test;
+library;
 
 import 'dart:convert';
 
@@ -16,34 +16,36 @@ void main() {
       client.close();
     });
 
-    test('onVerifyHostKey is called with OpenSSH-style SHA256 fingerprint',
-        () async {
-      var verifyCalled = false;
-      String? hostkeyType;
-      String? hostkeyFingerprint;
+    test(
+      'onVerifyHostKey is called with OpenSSH-style SHA256 fingerprint',
+      () async {
+        var verifyCalled = false;
+        String? hostkeyType;
+        String? hostkeyFingerprint;
 
-      var client = SSHClient(
-        await SSHSocket.connect('test.rebex.net', 22),
-        username: 'demo',
-        onPasswordRequest: () => 'password',
-        onVerifyHostKey: (type, fingerprint) {
-          verifyCalled = true;
-          hostkeyType = type;
-          hostkeyFingerprint = utf8.decode(fingerprint);
-          return true;
-        },
-      );
+        var client = SSHClient(
+          await SSHSocket.connect('test.rebex.net', 22),
+          username: 'demo',
+          onPasswordRequest: () => 'password',
+          onVerifyHostKey: (type, fingerprint) {
+            verifyCalled = true;
+            hostkeyType = type;
+            hostkeyFingerprint = utf8.decode(fingerprint);
+            return true;
+          },
+        );
 
-      await client.authenticated;
-      client.close();
+        await client.authenticated;
+        client.close();
 
-      expect(verifyCalled, isTrue);
-      expect(hostkeyType, isNotEmpty);
-      expect(hostkeyFingerprint, startsWith('SHA256:'));
-      final base64Part = hostkeyFingerprint!.substring(7);
-      expect(base64Part.length, equals(43));
-      expect(() => base64.decode('$base64Part='), returnsNormally);
-    });
+        expect(verifyCalled, isTrue);
+        expect(hostkeyType, isNotEmpty);
+        expect(hostkeyFingerprint, startsWith('SHA256:'));
+        final base64Part = hostkeyFingerprint!.substring(7);
+        expect(base64Part.length, equals(43));
+        expect(() => base64.decode('$base64Part='), returnsNormally);
+      },
+    );
 
     test('onVerifyHostKey returning false aborts connection', () async {
       var client = SSHClient(
@@ -132,10 +134,7 @@ void main() {
       var client = SSHClient(
         await SSHSocket.connect('test.rebex.net', 22),
         username: 'bad-user',
-        identities: [
-          ...await getTestKeyPairs(),
-          ...await getTestKeyPairs(),
-        ],
+        identities: [...await getTestKeyPairs(), ...await getTestKeyPairs()],
       );
       try {
         await client.authenticated;
@@ -192,8 +191,10 @@ void main() {
         fail('should have thrown');
       } catch (e) {
         expect(e, isA<SSHAuthAbortError>());
-        expect((e as SSHAuthAbortError).reason,
-            anyOf(isNull, isA<SSHSocketError>()));
+        expect(
+          (e as SSHAuthAbortError).reason,
+          anyOf(isNull, isA<SSHSocketError>()),
+        );
       }
 
       client.close();

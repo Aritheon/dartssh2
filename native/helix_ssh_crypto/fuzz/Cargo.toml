@@ -1,0 +1,40 @@
+[package]
+name = "helix_ssh_crypto-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
+helix_ssh_crypto = { path = ".." }
+
+[[bin]]
+name = "dir_open"
+path = "fuzz_targets/dir_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kex_finish"
+path = "fuzz_targets/kex_finish.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify"
+path = "fuzz_targets/verify.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
